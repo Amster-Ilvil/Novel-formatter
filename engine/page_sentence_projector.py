@@ -35,11 +35,13 @@ def _row_block_type(value: str) -> BlockType:
         return BlockType.PARAGRAPH
 
 
+
 def project_page_document_to_sentences(
     page_document: UnifiedDocument,
     canonical_document: UnifiedDocument,
     *,
     page_label: str = "整页主模型",
+    cancel_check=None,
 ) -> tuple[UnifiedDocument, ProjectionStats]:
     """Return one page-model candidate per canonical sentence.
 
@@ -49,9 +51,10 @@ def project_page_document_to_sentences(
     the canonical ``source_column_ids`` on every row, allowing the normal
     ``column_id_consensus`` comparator to take over for the final multi-model UI.
     """
+    if cancel_check is not None and cancel_check():
+        raise InterruptedError("整页 OCR 句子投影已取消")
     comparison = compare_ocr_documents(
-        [canonical_document, page_document],
-        ["canonical", str(page_label or "page")],
+        [canonical_document, page_document], ["canonical", str(page_label or "page")],
     )
     projected = canonical_document.snapshot_clone()
     projected.blocks = []
@@ -59,6 +62,7 @@ def project_page_document_to_sentences(
     projected.pages = copy.deepcopy(source_pages or getattr(canonical_document, "pages", []) or [])
     projected.metadata = copy.deepcopy(page_document.metadata)
     projected.metadata.source_engine = f"{page_document.metadata.source_engine or 'page_ocr'}+sentence_projection"
+    projected.metadata.__dict__["native_page_evidence"] = [block.to_dict() for block in page_document.blocks]
     projected.metadata.__dict__["page_sentence_projection"] = True
     projected.metadata.__dict__["page_sentence_projection_alignment_mode"] = comparison.alignment_mode
 
@@ -144,12 +148,20 @@ def project_page_document_to_sentences(
             target.ocr_raw = target.text
             target.metadata["page_sentence_projection_absorbed_unanchored"] = True
 
+    if any(prefix and page_number not in last_block_by_page for page_number, prefix in pending_prefix.items()):
+        # No physical lineage exists for at least one native page. Keep the
+        # original document; the comparator will use independent text alignment.
+        raw = page_document.snapshot_clone()
+        raw.metadata.__dict__["native_page_projection_fallback"] = "unanchored_page"
+        return raw, ProjectionStats(len(raw.blocks), 0, 0, "native_unanchored_page")
     projected.metadata.column_sentence_reflow_applied = bool(anchored_rows)
     projected.add_log(
         "page_sentence_projection",
         f"整页 OCR 已投影为 {len(projected.blocks)} 个 canonical sentence；空候选 {empty_rows} 个；吸收无列ID片段 {absorbed_unanchored_rows} 个",
         empty_rows,
     )
+    from engine.shared_column_geometry import repair_projected_document
+    projected = repair_projected_document(canonical_document, projected)
     return projected, ProjectionStats(
         rows=len(projected.blocks),
         empty_rows=empty_rows,

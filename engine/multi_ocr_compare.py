@@ -24,7 +24,7 @@ from typing import Mapping, Sequence
 
 from models.document import Block, BlockType, BoundingBox, UnifiedDocument
 from engine.external_ocr import line_quality
-from engine.adaptive_ocr_ensemble import canonical_japanese, decide_ensemble, standard_japanese_key
+from engine.adaptive_ocr_ensemble import canonical_japanese, decide_ensemble, standard_japanese_key, model_family
 from engine.document_alignment import (
     CompareLine,
     align_lines,
@@ -487,6 +487,19 @@ class MultiOcrRow:
         return len(independent) >= 2 and len(set(independent)) > 1
 
     @property
+    def requires_rejection_review(self) -> bool:
+        """No clean independent text for a known physical region.
+
+        Unanimous rejection is not a successful OCR consensus. Punctuation-only
+        text is intentionally not included: it may be real printed punctuation.
+        """
+        if not self.column_ids or self.source_correction_resolved:
+            return False
+        values = [str(self.texts[i] or "").strip()
+                  for i, _ in self._independent_comparison_values()]
+        return bool(values) and all(not t or _contains_hard_placeholder(t) for t in values)
+
+    @property
     def needs_more_local_evidence(self) -> bool:
         """Whether another disagreement-review OCR call is still worthwhile.
 
@@ -501,6 +514,8 @@ class MultiOcrRow:
         skipped while the row stays a visible conflict.  If every candidate is
         still unique (A/B/C), another review model can add useful information.
         """
+        if self.requires_rejection_review:
+            return True
         if not self.is_conflict:
             return False
         independent = [value for _index, value in self._independent_comparison_values()]
@@ -613,7 +628,7 @@ class MultiOcrRow:
             int(index) for index in (self.consensus_seeded_models or ())
             if 0 <= int(index) < len(self.texts)
         }
-        if not seeded or self.is_conflict:
+        if not seeded or self.is_conflict or self.requires_rejection_review:
             return False
         independent = [value for _index, value in self._independent_comparison_values()]
         return (
@@ -624,7 +639,7 @@ class MultiOcrRow:
 
     @property
     def exact_consensus(self) -> bool:
-        if self.consensus_seeded_models:
+        if self.consensus_seeded_models or self.requires_rejection_review:
             return False
         independent = [value for _index, value in self._independent_comparison_values()]
         return len(independent) >= 2 and len(set(independent)) == 1
@@ -638,10 +653,12 @@ class MultiOcrRow:
         entire book into the disagreement-review queue.
         """
         independent = [value for _index, value in self._independent_comparison_values()]
-        return len(self.texts) == 1 and len(independent) == 1
+        return len(self.texts) == 1 and len(independent) == 1 and not self.requires_rejection_review
 
     @property
     def review_classification(self) -> str:
+        if self.requires_rejection_review:
+            return "unresolved_rejection"
         if self.is_conflict:
             return "conflict"
         if self.provisional_consensus:
@@ -674,6 +691,7 @@ class MultiOcrComparison:
     local_reocr_rows: int = 0
     high_entropy_rows: int = 0
     unicode_equivalence_rows: int = 0
+    native_geometry_audit: dict = field(default_factory=dict)
 
     @property
     def summary(self) -> str:
@@ -838,6 +856,7 @@ def _auto_choose(
     model_confidences: Sequence[float] | None = None,
     book_ngram_profile: Mapping[str, int] | None = None,
     excluded_indices: Sequence[int] | None = None,
+    review_only_indices: Sequence[int] | None = None,
 ) -> tuple[int, float, str, tuple[str, ...]]:
     # Fast-consensus / role-scheduler placeholders are copied evidence, not
     # independent OCR observations. They may remain in ``texts`` so UI/history
@@ -848,7 +867,7 @@ def _auto_choose(
         if 0 <= int(index) < len(texts)
     }
     model_labels = list(labels or ())
-    direct_excluded = seeded_excluded
+    direct_excluded = seeded_excluded | {int(i) for i in (review_only_indices or ()) if 0 <= int(i) < len(texts)}
     available = [
         (idx, text) for idx, text in enumerate(texts)
         if idx not in direct_excluded and str(text or "").strip()
@@ -983,7 +1002,41 @@ def _auto_choose(
             confidence = min(confidence, .86)
         return best_idx, confidence, reason, tuple(dict.fromkeys(warnings))
 
-    review_choice = _review_tiebreak_choice(review_evidence_texts, labels)
+    # Exact corroboration by a genuinely executed review engine is evidence,
+    # not a vote. It may choose an existing main candidate provisionally, but
+    # only when there are two disagreeing main texts, one uniquely supported.
+    # Quote imbalance is normal at a physical column boundary; other noise
+    # warnings are not ignored. No candidate is synthesized or finalized.
+    if len(available) == 2 and review_only_indices:
+        supports = set()
+        for ri in review_only_indices:
+            if ri in seeded_excluded or not 0 <= ri < len(texts):
+                continue
+            rtext = str(texts[ri] or "")
+            rkey = standard_japanese_key(rtext)
+            if not rkey or _contains_hard_placeholder(rtext):
+                continue
+            if not any(ch.isalnum() for ch in rkey):
+                continue
+            for mi, mtext in available:
+                if (mi >= len(model_labels) or ri >= len(model_labels)
+                        or model_family(model_labels[mi]) == model_family(model_labels[ri])):
+                    continue
+                if _contains_hard_placeholder(mtext) or standard_japanese_key(mtext) != rkey:
+                    continue
+                if any(w not in {"会话引号不平衡", "引用引号不平衡"}
+                       for w in line_quality(mtext).warnings + line_quality(rtext).warnings):
+                    continue
+                supports.add(mi)
+        if len(supports) == 1:
+            idx = next(iter(supports))
+            return idx, .58, "独立复核与一个主模型完全吻合；仅作暂定输出，仍需裁决", (
+                "复核证据不参与多数投票",)
+    # For newly enabled formal review slots, require exact corroboration;
+    # leave pre-existing generic soft-tiebreak behavior unchanged.
+    review_choice = _review_tiebreak_choice(
+        ["" if i in (review_only_indices or ()) else t for i, t in enumerate(review_evidence_texts)], labels
+    )
     if review_choice is not None:
         review_index, review_reason = review_choice
         review_warnings = tuple(line_quality(str(texts[review_index] or "")).warnings)
@@ -1064,14 +1117,15 @@ def _finalize_comparison(comparison: MultiOcrComparison) -> MultiOcrComparison:
         }
         # Review slots are evidence for AI/human adjudication, not local votes;
         # they cannot create an automatic 2:1/3:1 majority.
+        review_only_indices = set()
         for label_index, label in enumerate(comparison.labels):
             value = str(label or "").casefold()
             if "分歧复核" in value or "review" in value:
-                nonvoting_indices.add(label_index)
+                review_only_indices.add(label_index)
         choice, confidence, reason, warnings = _auto_choose(
             row.texts, row.effective_comparison_values(),
             comparison.labels, row.model_confidences, book_ngram_profile,
-            tuple(sorted(nonvoting_indices)),
+            tuple(sorted(nonvoting_indices)), tuple(sorted(review_only_indices)),
         )
         if row.alignment_repaired:
             reason += "；已依据相邻物理列和其他模型候选修复一行偏移"
@@ -1129,11 +1183,36 @@ def _finalize_comparison(comparison: MultiOcrComparison) -> MultiOcrComparison:
             high_entropy_rows += 1
             warnings = tuple(dict.fromkeys((*warnings, "多模型分歧度较高：优先人工/Paddle外部证据复核")))
 
+        if comparison.alignment_mode == "native_geometry_guard":
+            from engine.native_geometry_guard import choose
+            choice, guard_reason = choose(row.texts, comparison.labels)
+            if row.block_type in ("ruby", "header_footer", "footnote"):
+                choice, guard_reason = 0, "structure_review"
+            reason += "；原图几何保护：" + guard_reason
+            if row.is_conflict or any(not str(v or "").strip() for v in row.texts):
+                confidence = min(confidence, .85)
+                warnings = tuple(dict.fromkeys((*warnings, "暂定候选，不自动裁决；缺失/未匹配模型不是有效投票")))
+        if comparison.alignment_mode == "column_id_consensus" and comparison.native_geometry_audit.get("shared_column_geometry"):
+            from engine.shared_column_geometry import guard_choice
+            guarded, guard_reason = guard_choice(row, comparison.labels, choice, nonvoting_indices, review_only_indices)
+            if guard_reason:
+                choice = guarded
+                reason += "；" + guard_reason
+                confidence = min(confidence, .58)
+                warnings = tuple(dict.fromkeys((*warnings, guard_reason)))
+            if row.is_conflict:
+                confidence = min(confidence, .85)
         row.chosen_index = choice
         row.confidence = confidence
         row.reason = reason
         row.warnings = warnings
-        if row.is_conflict:
+        if row.requires_rejection_review:
+            comparison.conflict_rows += 1
+            row.confidence = confidence = min(confidence, .35)
+            row.reason = reason + "；实际物理列缺少完整独立识别候选，必须复核"
+            row.warnings = tuple(dict.fromkeys((*warnings, "拒识或占位符不能作为已完成共识")))
+            row.local_reocr_recommended = True
+        elif row.is_conflict:
             comparison.conflict_rows += 1
         elif row.provisional_consensus:
             comparison.provisional_consensus_rows += 1
@@ -1178,6 +1257,8 @@ def _finalize_comparison(comparison: MultiOcrComparison) -> MultiOcrComparison:
         if row.alignment_repaired:
             row.alignment_status = "shifted"
             row.repair_reason = row.repair_reason or "cross_column_shift"
+        elif row.requires_rejection_review and nonempty:
+            row.alignment_status = "unresolved_rejection"
         elif nonempty == 0:
             row.alignment_status = "true_empty"
             comparison.true_empty_rows += 1
@@ -1422,6 +1503,20 @@ def _compare_by_shared_columns(
             else "source_column_texts"
         ),
     )
+    # Preserve row boundaries and source IDs from the existing shared-column
+    # contract. Rebuild page-model text from native geometry, never from a
+    # sentence dumped into the terminal column of a neighbouring row.
+    from engine.shared_column_geometry import geometry_view
+    boundary_maps = model_maps[:]
+    geometry_models = set()
+    geometry_audits = {}
+    for mi in range(1, len(docs)):
+        repaired = geometry_view(docs[0], docs[mi], primary_records, bundles[mi].records)
+        if repaired is not None:
+            model_maps[mi], geometry_audits[str(mi)] = repaired
+            geometry_models.add(mi)
+    if geometry_models:
+        comparison.native_geometry_audit = {"shared_column_geometry": geometry_audits}
     pending: list[_ColumnRecord] = []
     segment_counts: dict[int, int] = {}
 
@@ -1434,17 +1529,15 @@ def _compare_by_shared_columns(
         column_ids = tuple(record.column_id for record in records)
         texts: list[str] = []
         model_confidences: list[float] = []
-        for extraction, mapping in zip(bundles, model_maps):
-            physical_text = join_column_parts(
-                mapping[column_id].text
-                for column_id in column_ids
-                if column_id in mapping
-            )
+        for mi, (extraction, mapping) in enumerate(zip(bundles, model_maps)):
+            fragments = [mapping[column_id].text for column_id in column_ids if column_id in mapping]
+            physical_text = join_column_parts(fragments)
             # A sentence-context candidate may improve character accuracy, but
             # it is eligible only when it covers this exact canonical physical
             # column tuple.  A model whose reflow ended one column later cannot
             # move that full sentence into the neighbouring comparison row.
-            candidate_text = extraction.sentence_candidates.get(column_ids, physical_text)
+            candidate_text = (physical_text if mi in geometry_models else
+                              extraction.sentence_candidates.get(column_ids, physical_text))
             texts.append(candidate_text)
             confidence_values = [
                 float(mapping[column_id].confidence or 0.0)
@@ -1538,7 +1631,7 @@ def _compare_by_shared_columns(
 
         pending.append(record)
         available_flags: list[bool] = []
-        for extraction, mapping in zip(bundles, model_maps):
+        for extraction, mapping in zip(bundles, boundary_maps):
             candidate = mapping.get(record.column_id)
             if candidate is None or not str(candidate.text or "").strip(" □"):
                 if record.column_id in extraction.terminal_candidate_end_ids:
@@ -1566,11 +1659,14 @@ def _compare_by_shared_columns(
     if pending:
         emit(pending)
     comparison.column_anchored_rows = len(comparison.rows)
-    comparison.alignment_shift_repairs = repair_adjacent_alignment_shifts(comparison)
+    # The geometry view has true physical ownership. Moving text between rows
+    # would invalidate that ownership and can duplicate a cross-page fragment.
+    if not geometry_models:
+        comparison.alignment_shift_repairs = repair_adjacent_alignment_shifts(comparison)
     return _finalize_comparison(comparison)
 
 
-def physical_column_text_snapshot(doc: UnifiedDocument) -> tuple[dict[str, str], str]:
+def physical_column_text_snapshot(doc: UnifiedDocument, *, primary: UnifiedDocument | None = None) -> tuple[dict[str, str], str]:
     """Return immutable column-ID text used by multi-model alignment.
 
     External round-trip packages store this compact snapshot so a later import
@@ -1580,6 +1676,12 @@ def physical_column_text_snapshot(doc: UnifiedDocument) -> tuple[dict[str, str],
     extraction = _extract_column_records(doc)
     if extraction is None:
         return {}, "unavailable"
+    if primary is not None and primary is not doc:
+        from engine.shared_column_geometry import geometry_view
+        base = _extract_column_records(primary)
+        repaired = geometry_view(primary, doc, base.records, extraction.records) if base is not None else None
+        if repaired is not None:
+            return ({cid: str(record.text or "") for cid,record in repaired[0].items()}, "native_page_same_column_geometry")
     return (
         {record.column_id: str(record.text or "") for record in extraction.records},
         "source_column_primary_texts"
@@ -1837,28 +1939,45 @@ def _align_units_many_to_many(
     return groups
 
 
-def _map_source_boundary_to_dest(source: str, dest: str, boundary: int) -> int:
-    """Map one source character boundary through a Levenshtein alignment."""
+def _map_source_boundaries_to_dest(source: str, dest: str, boundaries: Sequence[int]) -> list[int]:
+    """Reuse one RapidFuzz edit path for monotonically ordered boundaries."""
     try:
         from rapidfuzz.distance import Levenshtein
-        opcodes = Levenshtein.opcodes(source, dest)
-        for opcode in opcodes:
-            tag, s1, s2, d1, d2 = tuple(opcode)
+        opcodes = [tuple(opcode) for opcode in Levenshtein.opcodes(source, dest)]
+        cursor = 0
+        result: list[int] = []
+        previous = -1
+        for boundary in boundaries:
+            if boundary < previous:
+                cursor = 0
+            previous = boundary
+            while cursor < len(opcodes) and opcodes[cursor][2] < boundary:
+                cursor += 1
+            if cursor == len(opcodes):
+                result.append(len(dest))
+                continue
+            tag, s1, s2, d1, d2 = opcodes[cursor]
             if boundary < s1:
-                return d1
-            if s1 <= boundary <= s2:
-                if tag == "equal":
-                    return d1 + min(boundary - s1, d2 - d1)
-                if tag == "replace":
-                    ratio = (boundary - s1) / max(1, s2 - s1)
-                    return int(round(d1 + ratio * (d2 - d1)))
-                if tag == "delete":
-                    return d1
-                if tag == "insert":
-                    return d2
-        return len(dest)
+                result.append(d1)
+            elif tag == "equal":
+                result.append(d1 + min(boundary - s1, d2 - d1))
+            elif tag == "replace":
+                ratio = (boundary - s1) / max(1, s2 - s1)
+                result.append(int(round(d1 + ratio * (d2 - d1))))
+            elif tag == "delete":
+                result.append(d1)
+            elif tag == "insert":
+                result.append(d2)
+            else:
+                result.append(len(dest))
+        return result
     except Exception:
-        return round(len(dest) * boundary / max(1, len(source)))
+        return [round(len(dest) * boundary / max(1, len(source))) for boundary in boundaries]
+
+
+def _map_source_boundary_to_dest(source: str, dest: str, boundary: int) -> int:
+    """Map one source character boundary through a Levenshtein alignment."""
+    return _map_source_boundaries_to_dest(source, dest, [boundary])[0]
 
 
 def _fit_secondary_texts_to_primary(
@@ -1880,7 +1999,8 @@ def _fit_secondary_texts_to_primary(
     consumed = 0
     for text in primary_texts[:-1]:
         consumed += len(text)
-        boundaries.append(_map_source_boundary_to_dest(source, dest, consumed))
+        boundaries.append(consumed)
+    boundaries = _map_source_boundaries_to_dest(source, dest, boundaries)
     boundaries = [max(0, min(len(dest), value)) for value in boundaries]
     for index in range(1, len(boundaries)):
         boundaries[index] = max(boundaries[index], boundaries[index - 1])
@@ -1891,6 +2011,44 @@ def _fit_secondary_texts_to_primary(
         start = boundary
     result.append(dest[start:])
     return result
+
+
+def restore_exact_primary_review_anchors(rows, primary_doc):
+    """Restore whole-block source anchors after text fallback, never infer split spans.
+
+    Geometry is required for every ID. This is review routing only: no candidate
+    text is replaced and no independent model votes are created.
+    """
+    by_block = Counter(row.primary_block_index for row in rows if row.primary_block_index is not None)
+    added = 0
+    for row in rows:
+        i = row.primary_block_index
+        if row.column_ids or i is None or not 0 <= i < len(primary_doc.blocks) or by_block[i] != 1:
+            continue
+        b = primary_doc.blocks[i]
+        if row.primary_block_id and row.primary_block_id != b.id:
+            continue
+        if not row.texts or not row.texts[0] or normalise_for_alignment(row.texts[0]) != normalise_for_alignment(b.text):
+            continue
+        m = _block_metadata(b)
+        ids = _metadata_list(m, 'source_column_ids') or ([str(m['column_id'])] if m.get('column_id') else [])
+        regions = m.get('ocr_review_regions') or []
+        if not ids or len(set(ids)) != len(ids) or not isinstance(regions, (list, tuple)):
+            continue
+        valid = set()
+        for r in regions:
+            if not isinstance(r, dict):continue
+            try:
+                x,y,w,h = map(float,r['bbox'])
+                if int(r['page']) > 0 and all(math.isfinite(a) for a in (x,y,w,h)) and 0<=x<1 and 0<=y<1 and w>0 and h>0 and x+w<=1.00001 and y+h<=1.00001:
+                    valid.add(str(r['column_id']))
+            except (KeyError,ValueError,TypeError,OverflowError):continue
+        if set(ids) != valid:
+            continue
+        row.column_ids = tuple(ids)
+        added += 1
+    return added
+
 
 
 def _compare_by_text_alignment(
@@ -2013,6 +2171,7 @@ def _compare_by_text_alignment(
         ordered.append(row)
     ordered.extend(before_map.get(len(rows_by_primary), []))
 
+    restore_exact_primary_review_anchors(ordered, docs[0])
     comparison = MultiOcrComparison(labels=list(labels), rows=ordered, alignment_mode="text_many_to_many")
     return _finalize_comparison(comparison)
 
@@ -2032,6 +2191,10 @@ def compare_ocr_documents(
     column_comparison = _compare_by_shared_columns(docs, model_labels)
     if column_comparison is not None:
         return column_comparison
+    from engine.native_geometry_guard import compare_native
+    native_comparison = compare_native(docs, model_labels)
+    if native_comparison is not None:
+        return native_comparison
     return _compare_by_text_alignment(docs, model_labels)
 
 
@@ -2469,9 +2632,12 @@ def build_fused_document(
     review_info_by_block: dict[int, dict] = {}
     review_region_by_column: dict[str, dict] = {}
     review_text_by_column: dict[str, str] = {}
+    review_parent_by_column: dict[str, str] = {}
     for source_index, source_block in enumerate(result.blocks):
         source_metadata = source_block.metadata or {}
         source_ids = _review_column_ids(source_block)
+        for cid in source_ids:
+            review_parent_by_column.setdefault(cid, str(source_block.id))
         source_regions = _review_regions(source_block)
         raw_column_texts = (
             source_metadata.get("source_column_primary_texts")
@@ -2929,8 +3095,15 @@ def build_fused_document(
             for source_index in source_indices
             if 0 <= source_index < len(result.blocks) and str(result.blocks[source_index].id)
         ]
+        physical_lineage = []
+        if comparison.native_geometry_audit.get("shared_column_geometry") and column_ids and len(regions) == len(column_ids):
+            from engine.shared_column_geometry import column_evidence_id
+            if all(review_parent_by_column.get(cid) for cid in column_ids):
+                physical_lineage = [{"column_id": cid, "parent_block_id": review_parent_by_column[cid],
+                                     "evidence_id": column_evidence_id(review_parent_by_column[cid],cid)} for cid in column_ids]
         target.metadata = {
             **(target.metadata or {}),
+            "full_review_physical_lineage": physical_lineage,
             "multi_ocr_source_block_ids": source_block_ids,
             "ocr_review_regions": regions,
             "ocr_review_preferred_image_path": preferred,
@@ -3214,6 +3387,7 @@ def build_fused_document(
         "multi_ocr_labels": list(comparison.labels),
         "multi_ocr_summary": comparison.summary,
         "multi_ocr_alignment_mode": comparison.alignment_mode,
+        "shared_column_geometry_guard": bool(comparison.native_geometry_audit.get("shared_column_geometry")),
         "multi_ocr_low_confidence": comparison.low_confidence_rows,
         "multi_ocr_character_fused_rows": comparison.character_fused_rows,
         "multi_ocr_character_auto_selected_rows": comparison.character_auto_selected_rows,

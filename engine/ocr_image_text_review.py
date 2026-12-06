@@ -933,12 +933,29 @@ def render_review_image(entry: OCRReviewEntry, output_path: str | Path, *, sourc
 
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    if _is_readable_image(output):
+    if not source_pixels and _is_readable_image(output):
         return str(output)
-    try:
-        output.unlink(missing_ok=True)
-    except OSError:
-        pass
+    if source_pixels:
+        # A readable PNG is not evidence that it was rendered from the current
+        # original scan. Do not reuse a canonical/older output as scan proof.
+        # Also never overwrite a source asset if a caller supplies its path.
+        try:
+            source_paths = {
+                Path(str(region[key])).resolve()
+                for region in entry.regions if isinstance(region, dict)
+                for key in ("page_path", "canonical_image_path") if region.get(key)
+            }
+            if output.resolve() in source_paths:
+                return ""
+            output.unlink(missing_ok=True)
+            _review_layout_sidecar_path(output).unlink(missing_ok=True)
+        except (OSError, ValueError, RuntimeError):
+            return ""
+    else:
+        try:
+            output.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     strips: list[Image.Image] = []
     source_cache: dict[str, Image.Image] = {}
@@ -955,8 +972,13 @@ def render_review_image(entry: OCRReviewEntry, output_path: str | Path, *, sourc
             # with extra context, which could visually re-introduce Ruby that the
             # recognizer never saw.  Prefer the exact prepared PNG first.
             original_path = _existing_file(region.get("page_path"))
+            # Publication evidence must originate from the scan, even when
+            # the scan is missing. The prepared OCR image may omit Ruby/ink.
+            if source_pixels and not original_path:
+                incomplete = True
+                continue
             canonical_path = (
-                "" if source_pixels and original_path else _existing_file(region.get("canonical_image_path"))
+                "" if source_pixels else _existing_file(region.get("canonical_image_path"))
             )
             canonical_sha = str(region.get("canonical_input_sha256", "") or "").strip().lower()
             if canonical_path:

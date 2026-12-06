@@ -150,10 +150,19 @@ class ContentAddressedJsonStore:
             if not target.is_file():
                 return False
             try:
-                existing_raw = gzip.decompress(target.read_bytes())
+                # Stream the existing immutable object instead of materialising a
+                # second full JSON buffer. Reading to EOF checks the gzip CRC too.
+                existing_digest = hashlib.sha256()
+                size = 0
+                with gzip.open(target, "rb") as handle:
+                    while chunk := handle.read(1024 * 1024):
+                        size += len(chunk)
+                        if size > len(raw):
+                            return False
+                        existing_digest.update(chunk)
+                return size == len(raw) and existing_digest.hexdigest() == digest
             except Exception:
                 return False
-            return hashlib.sha256(existing_raw).hexdigest() == digest
 
         if not existing_object_is_valid():
             compressed = gzip.compress(raw, compresslevel=6, mtime=0)

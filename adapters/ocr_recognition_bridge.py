@@ -11,6 +11,7 @@ import os
 from typing import Iterator
 
 RECOGNITION_ENGINES = {
+    "screen_ai": "ScreenAI",
     "apple_vision": "Apple OCR",
     "macocr": "Apple OCR",
     "mac_ocr": "Apple OCR",
@@ -193,7 +194,11 @@ class ReusableRecognitionSession:
 
     def __enter__(self):
         engine = self.engine
-        if engine == "hayai_ocr":
+        if engine == "screen_ai":
+            from adapters.screenai_adapter import ScreenAISession
+            self._session = ScreenAISession(cancel_check=self.cancel_check, verbose=self.verbose).__enter__()
+            self._session_kind = "screen_ai"
+        elif engine == "hayai_ocr":
             from adapters.hayai_ocr_adapter import HayaiOcrSession
             self._session = HayaiOcrSession(
                 engine_options=self.options,
@@ -282,7 +287,7 @@ class ReusableRecognitionSession:
                     ), None
             return
 
-        if self._session_kind == "ndlocr_lite" and self._session is not None:
+        if self._session_kind in {"ndlocr_lite", "screen_ai"} and self._session is not None:
             yield from self._session.iter_recognize(paths)
             return
 
@@ -322,6 +327,11 @@ def recognizer_iterator(
     """Recognize prepared images with exactly one selected engine."""
     engine = _normalise_engine_id(engine)
     options = dict(engine_options or {})
+    if engine == "screen_ai":
+        from adapters.screenai_adapter import ScreenAISession
+        with ScreenAISession(cancel_check=cancel_check, verbose=verbose) as session:
+            yield from session.iter_recognize(image_paths)
+        return
     if engine == "apple_vision":
         with AppleVisionRecognitionSession(
             shortcut_name=shortcut_name, engine_options=options, cancel_check=cancel_check

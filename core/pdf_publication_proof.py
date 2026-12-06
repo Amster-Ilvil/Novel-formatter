@@ -189,12 +189,15 @@ def publication_lint(doc: UnifiedDocument) -> dict:
     controls: list[dict] = []
     unbalanced_dialogues: list[dict] = []
     unterminated_prose: list[dict] = []
+    repeated_symbols: list[dict] = []
 
     for block in doc.blocks:
         if not _is_text_block(block):
             continue
         text = block.text or ""
         replacement += text.count("\ufffd")
+        for match in re.finditer(r"[☆★]{12,}", text):
+            repeated_symbols.append({"block_id": block.id, "page": int(block.page or 0), "offset": match.start(), "length": len(match.group()), "text": match.group()})
         for ch in text:
             cp = ord(ch)
             if 0x2E80 <= cp <= 0x2EFF:
@@ -222,5 +225,6 @@ def publication_lint(doc: UnifiedDocument) -> dict:
         "control_characters": controls,
         "unbalanced_dialogues": unbalanced_dialogues,
         "unterminated_prose": unterminated_prose,
-        "passed": not (replacement or cjk_radicals or controls or unbalanced_dialogues or unterminated_prose),
+        "repeated_symbols": repeated_symbols,
+        "passed": not (replacement or cjk_radicals or controls or unbalanced_dialogues or unterminated_prose or repeated_symbols),
     }

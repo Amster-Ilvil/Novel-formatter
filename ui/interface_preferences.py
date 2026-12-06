@@ -74,6 +74,10 @@ class InterfacePreferenceManager(QObject):
         self.theme = normalize_theme(theme)
         self._theme_guard: set[int] = set()
         self._translate_guard: set[int] = set()
+        self._pending_theme_updates: dict[int, QWidget] = {}
+        self._theme_update_timer = QTimer(self)
+        self._theme_update_timer.setSingleShot(True)
+        self._theme_update_timer.timeout.connect(self._flush_theme_updates)
         self._default_palette = QPalette(app.palette())
         app.installEventFilter(self)
         # Keep the Python manager as a normal attribute; Qt dynamic properties
@@ -89,6 +93,8 @@ class InterfacePreferenceManager(QObject):
             self.apply_language(language)
 
     def apply_theme(self, theme: str) -> None:
+        self._theme_update_timer.stop()
+        self._flush_theme_updates()
         self.theme = normalize_theme(theme)
         self.app.setProperty("nfTheme", self.theme)
         self.app.setProperty("nfDarkMode", self.theme == THEME_DARK)
@@ -110,6 +116,11 @@ class InterfacePreferenceManager(QObject):
     def eventFilter(self, obj, event):
         try:
             et = event.type()
+            if et not in (QEvent.Show, QEvent.StyleChange) and (
+                self.language == LANG_ZH
+                or et not in (QEvent.WindowTitleChange, QEvent.ToolTipChange, QEvent.UpdateRequest, QEvent.Paint)
+            ):
+                return False
             if isinstance(obj, QWidget):
                 # Leave editor-private scrollbars to Qt; attaching Python state
                 # to their base wrapper can corrupt the PySide return type.
@@ -137,11 +148,24 @@ class InterfacePreferenceManager(QObject):
                     # even while the app is light; otherwise a later dark switch
                     # would resurrect the stale startup stylesheet. In dark mode
                     # the deferred pass also converts the just-written light QSS.
-                    if obj.isVisible():
-                        QTimer.singleShot(0, lambda w=obj: self._apply_widget_theme(w, accept_new_source=True))
+                    current = obj.styleSheet() or ""
+                    applied = getattr(obj, "_nf_theme_applied_style", None)
+                    if obj.isVisible() and current != applied and (current or getattr(obj, "_nf_theme_source_style", "")):
+                        self._pending_theme_updates[id(obj)] = obj
+                        if not self._theme_update_timer.isActive():
+                            self._theme_update_timer.start(0)
         except RuntimeError:
             pass  # QWidget deleted between queued event and callback.
         return False
+
+    def _flush_theme_updates(self) -> None:
+        pending = self._pending_theme_updates
+        self._pending_theme_updates = {}
+        for widget in pending.values():
+            try:
+                self._apply_widget_theme(widget, accept_new_source=True)
+            except RuntimeError:
+                pass  # The widget may have been deleted since StyleChange.
 
     def _apply_widget_theme(self, widget: QWidget, *, accept_new_source: bool = False) -> None:
         wid = id(widget)

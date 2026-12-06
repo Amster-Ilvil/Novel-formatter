@@ -11,11 +11,11 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
-import posixpath
 import re
 import struct
 import unicodedata
 import zipfile
+from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 
 from utils.safe_archive import validate_zip
@@ -111,23 +111,49 @@ def _namespace(tag: str) -> str:
     return ""
 
 
-def _resolve_href(opf_path: str, href: str) -> str:
-    base = str(PurePosixPath(opf_path).parent)
-    joined = posixpath.normpath(posixpath.join(base, href.split("#", 1)[0]))
-    return joined.lstrip("./")
+def _decode_url_component(value: str) -> str:
+    if re.search(r"%(?![0-9a-fA-F]{2})", value):
+        raise ValueError(f"无效的 URL 百分号编码：{value!r}")
+    return unquote(value, encoding="utf-8", errors="strict")
 
 
 def _resolve_document_ref(document_path: str, href: str) -> tuple[str, str]:
+    """Resolve an offline OCF relative URL to its exact ZIP member identity.
+
+    Decode each path segment once, not the entire URL before splitting.
+    Reject absolute paths and any traversal beyond the container root rather
+    than stripping leading dots/slashes (which can alias unrelated members).
+    This is a local-resource resolver, not a general WHATWG URL parser.
+    """
     raw = str(href or "").strip()
-    if "#" in raw:
-        path_part, fragment = raw.split("#", 1)
-    else:
-        path_part, fragment = raw, ""
+    path_part, _, fragment = raw.partition("#")
+    fragment = _decode_url_component(fragment)
     if not path_part:
         return str(document_path), fragment
-    base = str(PurePosixPath(document_path).parent)
-    resolved = posixpath.normpath(posixpath.join(base, path_part)).lstrip("./")
-    return resolved, fragment
+    if path_part.startswith("/") or re.search(r"[\\?:\x00-\x1f\x7f]", path_part):
+        raise ValueError(f"无效的 OCF 相对资源 URL：{document_path} -> {href}")
+    segments = document_path.split("/")[:-1]
+    for raw_segment in path_part.split("/"):
+        segment = _decode_url_component(raw_segment)
+        if re.search(r"[/\\?:\x00-\x1f\x7f]", segment):
+            raise ValueError(f"无效的 OCF URL 路径段：{document_path} -> {href}")
+        if segment == "..":
+            if not segments:
+                raise ValueError(f"OCF URL 越出容器：{document_path} -> {href}")
+            segments.pop()
+        elif segment == ".":
+            continue
+        elif not segment:
+            raise ValueError(f"OCF URL 包含空路径段：{document_path} -> {href}")
+        else:
+            segments.append(segment)
+    if not segments or segment in {".", ".."}:
+        raise ValueError(f"OCF URL 未指向文件：{document_path} -> {href}")
+    return "/".join(segments), fragment
+
+
+def _resolve_href(opf_path: str, href: str) -> str:
+    return _resolve_document_ref(opf_path, href)[0]
 
 
 def _is_external_ref(value: str) -> bool:
@@ -155,10 +181,10 @@ def _text(element: ET.Element | None) -> str:
 
 def _manifest_image_mime_matches(zf: zipfile.ZipFile, name: str, media_type: str) -> bool | None:
     mt = str(media_type or "").lower()
-    try:
-        head = zf.read(name)[:64]
-    except Exception:
-        return None
+    # The package-wide streaming CRC pass has already verified the member.
+    # Read only the signature here, not a second full-size image buffer.
+    with zf.open(name) as member:
+        head = member.read(64)
     signatures = _IMAGE_SIGNATURES.get(mt)
     if signatures is not None:
         return any(head.startswith(sig) for sig in signatures)
@@ -282,6 +308,28 @@ def validate_epub_quality(epub_path: str | Path, *, expect_vertical: bool | None
             report.checks["ocf_invalid_extract_version_entries"] = invalid_extract_version
             report.checks["ocf_encrypted_entries"] = encrypted_entries
             report.checks["mimetype_extra_field_bytes"] = len(first.extra) if first.filename == "mimetype" else None
+            # Like CPython's ZipFile.testzip(), verify every member to EOF in
+            # bounded chunks. A valid XML tree or an image signature alone
+            # cannot prove the payload survived storage intact.
+            if not (invalid_compression or encrypted_entries):
+                bad_members = 0
+                for info in infos:
+                    try:
+                        with zf.open(info) as member:
+                            while member.read(1024 * 1024):
+                                pass
+                    except Exception as exc:
+                        bad_members += 1
+                        if bad_members <= 20:
+                            report.add_error(f"ZIP 成员完整性校验失败：{info.filename} · {exc}")
+                report.checks["zip_integrity_failed_members"] = bad_members
+                if bad_members:
+                    if bad_members > 20:
+                        report.add_error(f"另有 {bad_members - 20} 个 ZIP 成员完整性校验失败")
+                    return report
+            else:
+                # Unsupported codecs/encrypted members are already rejected.
+                return report
             try:
                 mime = zf.read("mimetype").decode("ascii", errors="replace")
                 if mime != MIMETYPE:
@@ -511,6 +559,10 @@ def validate_epub_quality(epub_path: str | Path, *, expect_vertical: bool | None
                     report.add_error(f"Novel Formatter 离线出版配置不允许 manifest 使用远程 href：{href}")
                     continue
                 resolved = _resolve_href(opf_path, href)
+                if resolved in resolved_manifest_paths:
+                    report.add_error(f"manifest 多个 item 指向同一资源：{item_id} -> {resolved}")
+                if resolved == opf_path or resolved == "mimetype" or resolved.startswith("META-INF/"):
+                    report.add_error(f"manifest 不允许列出包文档或 OCF 保留文件：{resolved}")
                 resolved_manifest_paths.add(resolved)
                 if resolved not in names:
                     missing_resources.append(resolved)

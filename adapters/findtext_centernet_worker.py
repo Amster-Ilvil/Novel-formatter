@@ -30,26 +30,28 @@ import traceback
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+# Import the local adapter before adding the upstream tree to sys.path.
+if __package__:
+    from .findtext_onnx_contract import adapt_onnx_processor
+else:
+    from findtext_onnx_contract import adapt_onnx_processor
+
 
 def _load_upstream(source_root: Path):
     source_root = source_root.resolve()
     os.chdir(source_root)
     sys.path.insert(0, str(source_root))
-    # run_ocr.py selects CoreML -> ONNX -> Torch exactly as upstream defines and
-    # instantiates OCR_Processer at module import.  Keep its banner/noise off the
-    # JSONL protocol channel.
-    trace = _trace_coreml_model_loading(source_root)
-    try:
-        with contextlib.redirect_stdout(sys.stderr):
-            import run_ocr as upstream  # type: ignore
-    finally:
-        if trace is not None:
-            model_class, original_init = trace
-            model_class.__init__ = original_init
+    # The configured runtime directory contains only verified ONNX weights;
+    # import the upstream pipeline with its banner/noise off the JSONL channel.
+    with contextlib.redirect_stdout(sys.stderr):
+        import run_ocr as upstream  # type: ignore
     models = list(getattr(upstream, "models", []) or [])
     if not models or not hasattr(upstream, "processer"):
         raise RuntimeError("上游 run_ocr.py 未能选择可用模型后端")
     backend = str(models[0])
+    if backend == "onnx":
+        contract = adapt_onnx_processor(upstream.processer)
+        print("findtext ONNX contract: " + json.dumps(contract), file=sys.stderr)
     if backend == "coreml":
         model_attributes = (
             "mlmodel_detector",
@@ -249,8 +251,7 @@ def main() -> int:
         "type": "progress",
         "stage": "upstream_import",
         "python": sys.version.split()[0],
-        "torch": _package_version("torch"),
-        "coremltools": _package_version("coremltools"),
+        "onnxruntime": _package_version("onnxruntime"),
     }, ensure_ascii=False), flush=True)
     try:
         upstream, backend = _load_upstream(source_root)

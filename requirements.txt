@@ -21,3 +21,13 @@ tiktoken>=0.8,<1
 
 # EPUB 构建后外部校验（>=5.3,<6；官方 5.4.x 可检查 EPUB 3.4，项目仍以稳定 EPUB 3.3 为发布目标）
 epubcheck>=5.3,<6
+
+# Native Glyph local scanner (CPU; no model downloads)
+numpy>=1.24,<3
+opencv-python-headless>=4.8,<5
+
+# Candidate glyph collision audit (required by the GUI, not an optional OCR backend)
+numba>=0.61,<0.66
+
+# Native column coverage advisory (peak detection and smoothing).
+scipy>=1.10,<2

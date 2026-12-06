@@ -35,31 +35,29 @@ def session_key(options: dict | None = None) -> str:
     except (TypeError, ValueError):
         serialized = repr(sorted((str(key), id(value)) for key, value in values.items()))
 
-    from adapters.hayai_ocr_adapter import SUPERNOVA_MODEL, SUPERNOVA_REVISION
-    supernova_name = os.environ.get("NOVEL_FORMATTER_HAYAI_SUPERNOVA_MODEL", SUPERNOVA_MODEL)
-    supernova_local = Path(supernova_name).expanduser()
-    supernova_signatures = []
-    if supernova_local.is_dir():
+    from adapters.hayai_ocr_adapter import HAYAI_ONNX_REVISION, _resolved_model_cache
+    model_dir = _resolved_model_cache()
+    model_signatures = []
+    if model_dir.is_dir():
         for name in (
-            "model.safetensors", "config.json", "tokenizer.json",
-            "modeling_hayai.py", "configuration_hayai.py", "processing_hayai.py",
+            "hayai_prefill_int8.onnx", "hayai_decode_int8.onnx",
+            "hayai_onnx_config.json", "pos_embedding.npy", "tokenizer.json",
         ):
-            path = supernova_local / name
+            path = model_dir / name
             try:
                 stat = path.stat()
-                supernova_signatures.append((name, stat.st_size, stat.st_mtime_ns))
+                model_signatures.append((name, stat.st_size, stat.st_mtime_ns))
             except OSError:
-                supernova_signatures.append((name, -1, -1))
+                model_signatures.append((name, -1, -1))
     relevant_env = (
-        "NOVEL_FORMATTER_HAYAI_OCR_CACHE_DIR", "NOVEL_FORMATTER_HAYAI_OCR_BATCH",
+        "NOVEL_FORMATTER_HAYAI_ONNX_DIR", "NOVEL_FORMATTER_HAYAI_ONNX_PYTHON",
+        "NOVEL_FORMATTER_HAYAI_OCR_BATCH",
         "NOVEL_FORMATTER_HAYAI_OCR_THREADS", "NOVEL_FORMATTER_HAYAI_OCR_SOURCE_WINDOW",
-        "NOVEL_FORMATTER_HAYAI_SUPERNOVA_MODEL", "NOVEL_FORMATTER_HAYAI_SUPERNOVA_PYTHON",
-        "HF_HOME", "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE",
     )
     return json.dumps({
-        "supernova_model": str(supernova_local.resolve()) if supernova_local.exists() else supernova_name,
-        "supernova_revision": SUPERNOVA_REVISION,
-        "supernova_files": supernova_signatures,
+        "hayai_onnx_model": str(model_dir.resolve()),
+        "hayai_onnx_revision": HAYAI_ONNX_REVISION,
+        "hayai_onnx_files": model_signatures,
         "options": serialized,
         "environment": {name: os.environ.get(name, "") for name in relevant_env},
         "python": sys.executable,

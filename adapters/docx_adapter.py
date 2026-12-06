@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 DOCX 导入适配器
-导入 Abbyy FineReader / Adobe Acrobat OCR 输出的 DOCX 文件，
+导入 外部 OCR 输出的 DOCX 文件，
 转换为 UnifiedDocument。
 
 依赖：

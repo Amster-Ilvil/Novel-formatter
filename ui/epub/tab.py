@@ -1317,6 +1317,23 @@ class EPUBTab(QWidget):
             )
             return
 
+        # OCR-derived project exports must surface independent coverage findings.
+        # An explicitly chosen draft export remains available; never certify it.
+        manager = getattr(getattr(main_win, "_tab_pages", None), "project_manager", None)
+        if manager is not None and getattr(manager, "active_project", None) and source_kind in {"ocr", "format", "formatter", "ocr_auto_fusion"}:
+            from core.native_recovery_review_queue import project_readiness
+            coverage = project_readiness(manager, doc.to_dict())
+            if not coverage["ready"]:
+                answer = QMessageBox.warning(
+                    self, "正文防漏审核未通过",
+                    f"原图防漏报告未完成或已经过期（{coverage['reason']}）。\n"
+                    f"待复核记录：{coverage.get('pending', '未知')}；拒识占位符：{coverage.get('placeholders', 0)}。\n"
+                    "不能视为正式校订母本。是否明确选择仅导出待校草稿？",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                )
+                if answer != QMessageBox.Yes:
+                    return
+
         doc = doc.snapshot_clone()
 
         from utils.publication_preflight import inspect_document_for_publication

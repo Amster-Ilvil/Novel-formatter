@@ -12,10 +12,10 @@ from typing import Optional
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QFrame, QGridLayout, QScrollArea,
     QLabel, QPushButton, QLineEdit, QProgressBar, QMenu, QDialog, QFileDialog,
-    QMessageBox, QInputDialog, QSizePolicy, QRubberBand,
+    QMessageBox, QInputDialog, QSizePolicy, QRubberBand, QApplication, QProgressDialog,
 )
-from PySide6.QtCore import Qt, Signal, QTimer, QRect, QPoint, QUrl, QSettings
-from PySide6.QtGui import QCursor, QDesktopServices, QImage, QImageReader, QPixmap, QKeySequence, QShortcut, QPainter, QPen, QColor
+from PySide6.QtCore import Qt, Signal, QTimer, QRect, QPoint, QUrl, QSettings, QEvent
+from PySide6.QtGui import QCursor, QDesktopServices, QImage, QImageReader, QImageIOHandler, QPixmap, QKeySequence, QShortcut, QPainter, QPen, QColor
 
 from core.project_workspace import ProjectWorkspaceManager
 from ui.flow_layout import FlowLayout
@@ -33,6 +33,15 @@ from ui.common.styling import (
 )
 from ui.pages.preview import PageImagePreviewDialog
 from ui.pages.types import PAGE_TYPES, TYPE_COLOR, TYPE_LABEL
+
+class _FolderImportProgress(QProgressDialog):
+    """A save transaction cannot be dismissed by Escape or a window close."""
+    def reject(self):
+        pass
+
+    def closeEvent(self, event):
+        event.ignore()
+
 
 _PAGE_FILTER_LABELS = {"all": "全部", **{key: label for key, label, _ in PAGE_TYPES}}
 
@@ -123,6 +132,28 @@ def _propose_filename_page_types(
             changed.append(page_no)
         new_types[page_no] = proposed
         unconfirmed.discard(page_no)
+    # Explicit auto-tag only: terminal, consecutive high-confidence horizontal
+    # text pages are preserved as appendix images, never silently deleted.
+    # Do not infer a semantic copyright/afterword type from geometry alone.
+    from engine.horizontal_page_asset import is_horizontal_text_page
+    tail = []
+    for page_no in range(len(paths), max(0, len(paths) - 8), -1):
+        if page_no not in unconfirmed:
+            break
+        if not is_horizontal_text_page(paths[page_no - 1]):
+            break
+        tail.append(page_no)
+    # An entirely horizontal book, a standalone horizontal page, or a long
+    # horizontal run is not evidence of a terminal asset. Require the directly
+    # preceding page to remain a body page with non-horizontal geometry.
+    preceding = min(tail) - 1 if tail else 0
+    if (preceding > 0 and new_types.get(preceding) == "paragraph"
+            and not is_horizontal_text_page(paths[preceding - 1])):
+        for page_no in tail:
+            if new_types.get(page_no) != "appendix":
+                changed.append(page_no)
+            new_types[page_no] = "appendix"
+            unconfirmed.discard(page_no)
     return new_types, unconfirmed, tuple(changed)
 
 
@@ -317,6 +348,7 @@ class PageManagerTab(QWidget):
         self._pending_pdf_source_for_load: str = ""
         self._load_generation = 0
         self._load_signal_refs: dict[int, WorkerSignals] = {}
+        self._folder_import_signals: WorkerSignals | None = None
         # Project page-state writes can include hundreds of fingerprints and an
         # artifact-graph update. Serialize them away from the UI thread; if the
         # user makes several edits quickly, keep only the newest full snapshot.
@@ -423,6 +455,8 @@ class PageManagerTab(QWidget):
         self._page_auto_tag_action.setToolTip(
             "仅在点击后按文件名标记封面、插图等；保留已确认的人工标记"
         )
+        more_menu.addAction("扫描图文混合页（含已标插图）…", self._review_mixed_pages)
+        more_menu.addAction("双页截图无损拆分…", self._split_screenshot_pages)
         more_menu.addAction("扫描件优化", self._open_scan_preprocess_dialog)
         self._scan_restore_action = more_menu.addAction("恢复优化前", self._restore_scan_preprocess)
         self._scan_restore_action.setEnabled(False)
@@ -546,16 +580,25 @@ class PageManagerTab(QWidget):
         self._grid_layout = QGridLayout(self._grid_widget)
         self._grid_layout.setHorizontalSpacing(16)
         self._grid_layout.setVerticalSpacing(16)
-        self._grid_layout.setContentsMargins(0, 4, 0, 4)
+        self._grid_layout.setContentsMargins(8, 8, 8, 8)
         self._grid_layout.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         scroll.setWidget(self._grid_widget)
         card_layout.addWidget(scroll, 1)
 
         self._rubber_band = QRubberBand(QRubberBand.Rectangle, self._grid_widget)
+        self._rubber_band.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self._rubber_origin: Optional[QPoint] = None
-        self._grid_widget.mousePressEvent = self._grid_mouse_press
-        self._grid_widget.mouseMoveEvent = self._grid_mouse_move
-        self._grid_widget.mouseReleaseEvent = self._grid_mouse_release
+        self._rubber_press_global: Optional[QPoint] = None
+        self._rubber_last_global: Optional[QPoint] = None
+        self._rubber_page: Optional[int] = None
+        self._rubber_dragging = False
+        self._rubber_modifiers = Qt.NoModifier
+        self._rubber_base: set[int] = set()
+        self._rubber_scroll_timer = QTimer(self)
+        self._rubber_scroll_timer.setInterval(30)
+        self._rubber_scroll_timer.timeout.connect(self._rubber_autoscroll)
+        self._grid_widget.installEventFilter(self)
+        scroll.viewport().installEventFilter(self)
 
         self._empty_label = QLabel("点击「导入文件」或「导入文件夹」开始\n\n也可以把图片、PDF、文件夹直接拖到这里")
         self._empty_label.setAlignment(Qt.AlignCenter)
@@ -865,13 +908,15 @@ class PageManagerTab(QWidget):
             self._restore_project_pages()
 
     def restore_last_project(self) -> None:
+        # Project restoration is independent of restoring the last UI section.
+        # Never select an arbitrary project or override an explicit user import.
+        if (not self._project_settings.value("workspace/restore_last_project", False, type=bool)
+                or self.project_manager.active_project is not None):
+            return
         path = str(self._project_settings.value("workspace/last_project", "") or "").strip()
         if any(part.startswith("novel-native-ui-") for part in Path(path).parts):
             path = ""
         if not path or not (Path(path) / "project.json").is_file():
-            projects = self.project_manager.list_projects()
-            path = projects[0].path if projects else ""
-        if not path:
             return
         try:
             if (Path(path) / "project.json").exists():
@@ -957,6 +1002,9 @@ class PageManagerTab(QWidget):
         self._activate_project(info.path, restore_pages=False)
 
     def _import_sources_into_project(self, paths: list[str], suggested_name: str) -> list[str]:
+        if self.folder_import_in_progress():
+            notify(self, "正在导入新项目，请等待完成。", "warning")
+            return []
         self._ensure_project_for_import(suggested_name)
         try:
             imported = self.project_manager.import_sources(paths)
@@ -967,6 +1015,112 @@ class PageManagerTab(QWidget):
         except Exception as exc:
             show_error_dialog(self, "来源复制失败", str(exc))
             return []
+
+    def folder_import_in_progress(self) -> bool:
+        return self._folder_import_signals is not None
+
+    def _import_folder_as_new_project(self, sources: list[str], name: str) -> None:
+        """Prepare a separate book off the GUI thread; activate only after commit."""
+        if not sources:
+            notify(self, "未找到可用的图片或 PDF。", "warning")
+            return
+        busy = getattr(self.window(), "_ocr_import_busy", None)
+        if (self.folder_import_in_progress() or self._load_signal_refs or self._scan_signal_refs
+                or getattr(self, "_storage_opt_running", False)):
+            notify(self, "正在处理页面，请等待完成后再导入。", "warning")
+            return
+        if callable(busy) and busy():
+            notify(self, "OCR 正在运行，请先停止或完成后再导入新文件", "warning")
+            return
+        root = self.project_manager.workspace_root
+        previous = self.project_manager.active_project
+        generation = self._load_generation
+        base = str(name or "新项目").strip() or "新项目"
+        raw_sources = list(sources)
+        signals = WorkerSignals()
+        self._folder_import_signals = signals
+        # Keep the same pending-load contract used by page consumers and tests.
+        self._load_signal_refs[generation] = signals
+        progress = _FolderImportProgress("正在复制原图并保存新项目…", "", 0, 0, self)
+        progress.setWindowTitle("导入文件夹")
+        progress.setCancelButton(None)
+        progress.setWindowModality(Qt.WindowModality.ApplicationModal)
+        progress.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        progress.setMinimumDuration(0)
+        progress.show()
+
+        def worker():
+            manager = None
+            info = None
+            imported = []
+            try:
+                manager = ProjectWorkspaceManager(root)
+                from adapters.pdf_input import expand_inputs, natural_sort_key
+                existing_names = {item.name.casefold() for item in manager.list_projects()}
+                display = base
+                serial = 2
+                while display.casefold() in existing_names:
+                    display = f"{base} {serial}"
+                    serial += 1
+                info = manager.create_project(display)
+                imported = manager.import_sources(raw_sources)
+                images = sorted(set(expand_inputs(imported)), key=natural_sort_key)
+                if not images:
+                    raise ValueError("未找到可用的图片")
+                durable = manager.persist_page_images(images)
+                overrides, suggested = _default_import_page_types(images)
+                pdfs = [p for p in imported if Path(p).suffix.lower() == ".pdf"]
+                # Only a pure single-PDF import has an unambiguous physical map.
+                pdfs = pdfs if len(pdfs) == 1 and len(imported) == 1 else []
+                manager.save_page_state(
+                    durable, overrides, suggested, imported, source_label=display,
+                    original_pdf_sources=pdfs,
+                    pdf_physical_page_map={i: i for i in range(1, len(durable) + 1)} if pdfs else {},
+                )
+            except Exception as exc:
+                message = str(exc)
+                if info is not None:
+                    try:
+                        manager.delete_project(info.path)
+                    except Exception as cleanup_exc:
+                        message += f"；临时项目清理失败：{cleanup_exc}"
+                signals.error.emit(message)
+                return
+            signals.finished.emit(info.path)
+
+        def cleanup():
+            self._load_signal_refs.pop(generation, None)
+            self._folder_import_signals = None
+            progress.hide()
+            progress.deleteLater()
+
+        def finished(path):
+            cleanup()
+            if self._page_state_save_closed:
+                return
+            if (self.project_manager.workspace_root != root
+                    or self.project_manager.active_project != previous
+                    or self._load_generation != generation
+                    or (callable(busy) and busy())):
+                self._refresh_project_combo()
+                notify(self, "新项目已保存；当前会话未切换。", "success")
+                return
+            self._pending_pdf_source_for_load = ""
+            self._pending_pdf_cache_cleanup = []
+            self._activate_project(path, restore_pages=True)
+
+        def failed(message):
+            cleanup()
+            if not self._page_state_save_closed:
+                self._refresh_project_combo()
+                show_error_dialog(self, "导入文件夹失败", message)
+
+        signals.finished.connect(finished)
+        signals.error.connect(failed)
+        # Non-daemon: a normal process exit must not cut a project transaction in half.
+        threading.Thread(target=worker, daemon=False, name="folder-project-import").start()
 
     def _persist_project_page_state(self, *, classification_only: bool = False) -> None:
         project = self.project_manager.active_project
@@ -1094,11 +1248,7 @@ class PageManagerTab(QWidget):
         folder = QFileDialog.getExistingDirectory(self, "选择包含图片或 PDF 的文件夹")
         if folder:
             name = Path(folder).name
-            # 文件夹里的图片和 PDF 一起导入；没有可识别文件时仍交给原流程给出提示
-            sources = folder_sources(folder) or [folder]
-            imported = self._import_sources_into_project(sources, name)
-            if imported:
-                self._load_inputs(imported, name)
+            self._import_folder_as_new_project(folder_sources(folder), name)
 
     # ── 拖放导入：文件与文件夹共用上面的整理规则 ───────────────────────────
     def dragEnterEvent(self, event):
@@ -1116,9 +1266,12 @@ class PageManagerTab(QWidget):
             return
         event.acceptProposedAction()
         name = Path(dropped[0]).name if len(dropped) == 1 and Path(dropped[0]).is_dir() else import_label(sources)
-        imported = self._import_sources_into_project(sources, name)
-        if imported:
-            self._load_inputs(imported, name)
+        if any(Path(path).is_dir() for path in dropped):
+            self._import_folder_as_new_project(sources, name)
+        else:
+            imported = self._import_sources_into_project(sources, name)
+            if imported:
+                self._load_inputs(imported, name)
 
     def _open_image_files(self):
         paths, _ = LocalizedFileDialog.getOpenFileNames(
@@ -1152,6 +1305,146 @@ class PageManagerTab(QWidget):
     def _scan_processing_blocked(self) -> bool:
         ocr_tab = getattr(self.window(), "_tab_ocr", None)
         return bool(getattr(ocr_tab, "_ocr_run_active", False))
+
+    def _review_mixed_pages(self):
+        """Scan current sources, including trusted illustration tags; no auto-crop."""
+        if self._scan_processing_blocked() or self._load_signal_refs or self._scan_signal_refs:
+            notify(self, "请先完成当前 OCR、导入或扫描优化任务。", "warning")
+            return
+        if not self.page_images or self._original_pdf_sources:
+            notify(self, "请先导入独立扫描图片。", "info")
+            return
+        from PySide6.QtWidgets import QProgressDialog
+        from PIL import Image
+        from core.mixed_page_suggest import suggest_mixed_page
+        from ui.pages.mixed_page_dialog import MixedPageDialog
+        paths = tuple(self.page_images)
+        targets = sorted(self.selected_pages or range(1, len(paths)+1))
+        progress = QProgressDialog("检测图文混合页…", "取消", 0, len(targets), self)
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setMinimumDuration(0)
+        found, errors = [], []
+        for step, no in enumerate(targets):
+            progress.setValue(step)
+            if progress.wasCanceled():
+                progress.close()
+                return
+            try:
+                with Image.open(paths[no-1]) as im:
+                    proposal = suggest_mixed_page(im)
+                if proposal:
+                    found.append((no, proposal))
+            except (OSError, ValueError) as exc:
+                errors.append((no, str(exc)))
+        progress.setValue(len(targets))
+        progress.close()
+        if tuple(self.page_images) != paths or self._scan_processing_blocked():
+            notify(self, "页面已变化，请重新扫描。", "warning")
+            return
+        if not found:
+            notify(self, f"未找到明确图文混合候选；无法读取 {len(errors)} 页。仍可人工标记。", "info")
+            return
+        both = sum(p['left_text'] and p['right_text'] for _, p in found)
+        if QMessageBox.question(self, "图文混合页复核", f"发现 {len(found)} 页候选，其中左右均有正文 {both} 页。无法读取 {len(errors)} 页。\n逐页确认后才拆分，取消单页不会修改原图。现在复核？", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        # Reverse page order preserves lower original page indices after split.
+        for no, proposal in reversed(found):
+            if self.page_images[no-1] != paths[no-1]:
+                break
+            dlg = MixedPageDialog(paths[no-1], self, proposal=proposal)
+            dlg.setWindowTitle(f"第 {no} 页 · 图文混合页复核")
+            if dlg.exec() == QDialog.Accepted:
+                try:
+                    self._apply_mixed_page_split(no, dlg.options())
+                except Exception as exc:
+                    show_error_dialog(self, "图文混合页处理失败", str(exc))
+                    break
+
+    def _split_mixed_page(self, page_no):
+        if self._scan_processing_blocked() or self._load_signal_refs or self._scan_signal_refs:
+            notify(self, "请先完成 OCR、导入或扫描优化任务。", "warning")
+            return
+        if not 1 <= int(page_no) <= len(self.page_images):
+            return
+        if self._original_pdf_sources:
+            notify(self, "图文拆页目前仅支持图片扫描项目。请先将 PDF 转为独立扫描图片项目。", "warning")
+            return
+        try:
+            from ui.pages.mixed_page_dialog import MixedPageDialog
+            dlg = MixedPageDialog(self.page_images[page_no-1], self)
+            if dlg.exec() != QDialog.Accepted:
+                return
+            self._apply_mixed_page_split(page_no, dlg.options())
+        except Exception as exc:
+            show_error_dialog(self, "图文混合页处理失败", str(exc))
+
+    def _apply_mixed_page_split(self, page_no, options):
+        import json
+        from uuid import uuid4
+        from core.mixed_page_split import split_mixed_page
+        from utils.atomic_io import atomic_write_text
+        from utils.session_temp import session_temp_registry
+        page_no = int(page_no)
+        if not 1 <= page_no <= len(self.page_images):
+            raise ValueError("页码无效")
+        old = self._capture_scan_page_state()
+        source = Path(old["page_images"][page_no-1])
+        project = self.project_manager.active_project
+        if project is not None:
+            project = Path(project)
+            target = project / "pages" / "mixed" / uuid4().hex
+        else:
+            target = session_temp_registry().make_dir("mixed-page-split")
+        parts = split_mixed_page(source, target, **options)
+        new_paths, new_types, new_auto = [], {}, set()
+        for old_no, path in enumerate(old["page_images"], 1):
+            if old_no == page_no:
+                for part in parts:
+                    new_paths.append(Path(part["path"]))
+                    new_types[len(new_paths)] = part["page_type"]
+            else:
+                new_paths.append(Path(path))
+                if old_no in old["page_overrides"]:
+                    new_types[len(new_paths)] = old["page_overrides"][old_no]
+                if old_no in old["auto_suggested"]:
+                    new_auto.add(len(new_paths))
+        if project is not None:
+            def portable(path):
+                path = Path(path).resolve()
+                return str(path.relative_to(project.resolve())) if path.is_relative_to(project.resolve()) else str(path)
+            atomic_write_text(target / "lineage.json", json.dumps({"schema":1,"source":portable(source),"source_page":page_no,"order":"right_to_left","parts":[dict(part,path=portable(part["path"])) for part in parts]}, ensure_ascii=False, indent=2))
+        self._scan_history.append(old)
+        self._scan_history = self._scan_history[-5:]
+        self.page_images = new_paths
+        self.page_overrides = new_types
+        self._auto_suggested = new_auto
+        self._last_loaded_raw_inputs = list(old["raw_inputs"] or [str(p) for p in old["page_images"]])
+        self.selected_pages.clear(); self.thumb_cache.clear(); self._thumb_pending.clear()
+        self._count_lbl.setText(f"{len(new_paths)} 页")
+        self._render()
+        self._persist_project_page_state()
+        self.pages_loaded.emit([str(p) for p in new_paths])
+        self._scan_restore_btn.setEnabled(True)
+        if hasattr(self, "_scan_restore_action"):
+            self._scan_restore_action.setEnabled(True)
+        notify(self, "图文混合页已按阅读顺序拆分。原图保留；旧 OCR 坐标不可继续使用，可恢复优化前页面。", "success")
+        return parts
+
+    def _split_screenshot_pages(self):
+        if self._scan_processing_blocked():
+            notify(self, "请先停止或完成当前 OCR。", "warning")
+            return
+        targets = sorted(n for n in (self.selected_pages or set(range(1, len(self.page_images)+1)))
+                         if 1 <= n <= len(self.page_images) and self.page_overrides.get(n, "paragraph") in {"paragraph", "afterword"})
+        if not targets:
+            notify(self, "没有选中可拆分的正文或后记页面。", "warning")
+            return
+        modes = ["自动检测：仅拆分双侧正文", "已确认是同一双页版式：允许单侧短文或空白"]
+        mode, ok = QInputDialog.getItem(self, "双页截图无损拆分", "右页先、左页后；保留原图及封面/插图。\n拆分后须重新 OCR，旧 OCR 坐标不能沿用。", modes, 0, False)
+        if not ok:
+            return
+        from adapters.scan_preprocess import ScanPreprocessOptions
+        self._apply_scan_preprocess(targets, ScanPreprocessOptions(auto_crop=False, perspective=False, deskew=False, split_spread=True, spread_policy="screenshot_confirmed" if mode==modes[1] else "screenshot_auto", enhancement="none"))
 
     def _open_scan_preprocess_dialog(self):
         if not self.page_images:
@@ -1276,6 +1569,7 @@ class PageManagerTab(QWidget):
                     "auto_suggested": remapped_auto,
                     "previous_state": previous_state,
                     "target_count": len(targets),
+                    "spread_policy": options.spread_policy,
                     "split_sources": split_sources,
                     "geometry_pages": geometry_pages,
                     "enhanced_pages": enhanced_pages,
@@ -1303,10 +1597,26 @@ class PageManagerTab(QWidget):
                 output_paths = [str(page.output_path) for page in pages]
                 if not output_paths:
                     raise RuntimeError("扫描件优化没有生成可用页面")
+                if str(payload.get("spread_policy", "")).startswith("screenshot_") and not payload.get("split_sources"):
+                    notify(self, "没有检测到可安全拆分的双页；页面与 OCR 状态保持不变。", "warning")
+                    return
                 self._scan_history.append(payload["previous_state"])
                 self._scan_history = self._scan_history[-5:]
                 if self.project_manager.active_project is not None:
                     output_paths = self.project_manager.persist_processed_page_images(output_paths)
+                    if str(payload.get("spread_policy", "")).startswith("screenshot_"):
+                        import json
+                        from utils.atomic_io import atomic_write_text
+                        from uuid import uuid4
+                        project = Path(self.project_manager.active_project)
+                        def portable(path):
+                            path=Path(path).resolve()
+                            return str(path.relative_to(project.resolve())) if path.is_relative_to(project.resolve()) else str(path)
+                        lineage_file = project / "metadata" / "spread_lineage" / (uuid4().hex+".json")
+                        lineage_file.parent.mkdir(parents=True, exist_ok=True)
+                        atomic_write_text(lineage_file, json.dumps({
+                            "schema":1, "policy":payload["spread_policy"], "order":"right_to_left",
+                            "pages":[{"source_index":page.source_index,"source":portable(page.source_path),"output":portable(path),"part":page.part,"source_box":page.source_box,"blank_half":page.blank_half,"reason":page.split_reason} for page,path in zip(pages,output_paths)]}, ensure_ascii=False, indent=2))
                 self.page_images = [Path(path) for path in output_paths]
                 self.page_overrides = dict(payload.get("page_overrides") or {})
                 self._auto_suggested = set(payload.get("auto_suggested") or set())
@@ -1616,6 +1926,7 @@ class PageManagerTab(QWidget):
         )
 
     def _render(self):
+        self._cancel_rubber_selection()
         self._grid_build_generation += 1
         generation = self._grid_build_generation
         self._grid_build_complete = False
@@ -1654,7 +1965,7 @@ class PageManagerTab(QWidget):
         viewport_w = int(scroll.viewport().width()) if scroll is not None else int(self.width())
         if viewport_w < 320:
             viewport_w = max(720, int(self.width()) - 70)
-        columns = max(1, min(12, len(filtered_specs), (viewport_w + gap) // (cell_w + gap)))
+        columns = max(1, min(12, len(filtered_specs), (viewport_w - 16 + gap) // (cell_w + gap)))
         self._rendered_grid_cols = int(columns)
         for column in range(12):
             self._grid_layout.setColumnStretch(column, 1 if column < columns else 0)
@@ -1708,9 +2019,8 @@ class PageManagerTab(QWidget):
         self._page_type_labels[page_no] = cell
         cell.set_selected(page_no in self.selected_pages)
         cell.setProperty("page_no", page_no)
-        cell.mousePressEvent = partial(self._on_thumb_click, page_no)
-        cell.mouseDoubleClickEvent = partial(self._on_thumb_double_click, page_no)
-        cell.setToolTip("单击选择 · 双击打开高清预览 · 右键设置页面类型")
+        cell.installEventFilter(self)
+        cell.setToolTip("单击选择 · 拖动框选 · 双击打开高清预览 · 右键设置页面类型")
         cell.setContextMenuPolicy(Qt.CustomContextMenu)
         cell.customContextMenuRequested.connect(partial(self._on_thumb_context, page_no))
         self._grid_layout.addWidget(
@@ -1733,10 +2043,13 @@ class PageManagerTab(QWidget):
             )
         if visible_count <= 0:
             return 0
-        return max(1, min(12, visible_count, (width + gap) // (cell_w + gap)))
+        return max(1, min(12, visible_count, (width - 16 + gap) // (cell_w + gap)))
 
     def _reflow_grid_after_resize(self) -> None:
         if not self.isVisible():
+            return
+        if self._rubber_origin is not None:
+            self._grid_reflow_timer.start()
             return
         desired = self._desired_grid_columns()
         if desired and desired != int(getattr(self, "_rendered_grid_cols", 0) or 0):
@@ -1769,8 +2082,17 @@ class PageManagerTab(QWidget):
         reader.setAutoTransform(True)
         size = reader.size()
         if size.isValid():
-            reader.setScaledSize(size.scaled(w, h, Qt.KeepAspectRatio))
-        return reader.read()
+            # setScaledSize is applied before autoTransform. Quarter-turn
+            # EXIF orientations swap the final dimensions, so fit the raw
+            # decoder against transposed bounds rather than clipping the card.
+            quarter_turn = bool(reader.transformation() & QImageIOHandler.Transformation.TransformationRotate90)
+            raw_w, raw_h = (h, w) if quarter_turn else (w, h)
+            reader.setScaledSize(size.scaled(raw_w, raw_h, Qt.KeepAspectRatio))
+        image = reader.read()
+        # Some image plugins cannot report size/transform until decoding.
+        if not image.isNull() and (image.width() > w or image.height() > h):
+            image = image.scaled(w, h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        return image
 
     def _enqueue_thumb(self, path, w, h):
         if self._thumb_closed:
@@ -1873,19 +2195,6 @@ class PageManagerTab(QWidget):
                 continue
         self._sel_lbl.setText(f"选中 {len(self.selected_pages)} 页 · 标记为：")
 
-    def _on_thumb_click(self, page_no, event):
-        if event.button() == Qt.LeftButton:
-            if page_no in self.selected_pages:
-                self.selected_pages.discard(page_no)
-            else:
-                self.selected_pages.add(page_no)
-            self._refresh_selection_styles((page_no,))
-
-    def _on_thumb_double_click(self, page_no, event):
-        if event.button() == Qt.LeftButton:
-            self._open_page_preview(page_no)
-            event.accept()
-
     def _open_page_preview(self, page_no: int):
         if not self.page_images:
             return
@@ -1893,56 +2202,120 @@ class PageManagerTab(QWidget):
         dialog = PageImagePreviewDialog(self.page_images, index, self)
         dialog.exec()
 
-    # ── 拉框多选（在缩略图之间的空白处按下拖动，与矩形相交的页面都会被选中）───
-
-    def _grid_mouse_press(self, event):
-        if event.button() != Qt.LeftButton:
-            return
-        # 点在某张缩略图上：交给缩略图自己的 mousePressEvent 处理单击切换，
-        # 这里只处理点在空白区域时开始拉框。
-        if self._grid_widget.childAt(event.pos()) is not None:
-            return
-        self._rubber_origin = event.pos()
-        self._rubber_band.setGeometry(QRect(self._rubber_origin, event.pos()).normalized())
-        self._rubber_band.show()
-
-    def _grid_mouse_move(self, event):
-        if self._rubber_origin is None:
-            return
-        self._rubber_band.setGeometry(QRect(self._rubber_origin, event.pos()).normalized())
-
-    def _grid_mouse_release(self, event):
-        if self._rubber_origin is None:
-            return
-        rect = QRect(self._rubber_origin, event.pos()).normalized()
-        self._rubber_band.hide()
-        self._rubber_origin = None
-
-        # 矩形太小（几乎没拖动）视为一次空白点击：不加修饰键则清空选择
-        if rect.width() < 4 and rect.height() < 4:
-            if not (event.modifiers() & (Qt.ShiftModifier | Qt.MetaModifier)):
+    # One gesture state machine for cards, gutters, and the viewport.
+    # Qt delivers subsequent mouse moves/releases to the pressed widget even
+    # outside its bounds. Use global coordinates mapped into content space,
+    # so scrolling and card-local positions cannot shift the selection box.
+    def eventFilter(self, watched, event):
+        grid = getattr(self, "_grid_widget", None)
+        scroll = getattr(self, "_page_scroll", None)
+        card = isinstance(watched, _PageThumbnailCard)
+        if grid is None or scroll is None or not (
+            card or watched is grid or watched is scroll.viewport()
+        ):
+            return super().eventFilter(watched, event)
+        kind = event.type()
+        if kind == QEvent.MouseButtonDblClick and event.button() == Qt.LeftButton and card:
+            self._cancel_rubber_selection()
+            self._open_page_preview(watched._page_no)
+            return True
+        if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+            self._cancel_rubber_selection()
+            point = event.globalPosition().toPoint()
+            self._rubber_origin = grid.mapFromGlobal(point)
+            self._rubber_press_global = point
+            self._rubber_last_global = point
+            self._rubber_page = watched._page_no if card else None
+            self._rubber_modifiers = event.modifiers()
+            self._rubber_base = set(self.selected_pages)
+            return True
+        if kind == QEvent.MouseMove and self._rubber_origin is not None:
+            if not (event.buttons() & Qt.LeftButton):
+                self._cancel_rubber_selection()
+                return False
+            self._rubber_update(event.globalPosition().toPoint())
+            return True
+        if kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton and self._rubber_origin is not None:
+            self._rubber_update(event.globalPosition().toPoint())
+            if self._rubber_dragging:
+                self._apply_rubber_selection()
+            elif self._rubber_page is not None:
+                page = self._rubber_page
+                self.selected_pages.symmetric_difference_update({page})
+                self._refresh_selection_styles((page,))
+            elif not self._rubber_additive():
                 self.selected_pages.clear()
                 self._refresh_selection_styles()
+            self._cancel_rubber_selection()
+            return True
+        if kind == QEvent.UngrabMouse and self._rubber_origin is not None:
+            self._cancel_rubber_selection()
+        return super().eventFilter(watched, event)
+
+    def _rubber_additive(self):
+        return bool(self._rubber_modifiers & (Qt.ShiftModifier | Qt.MetaModifier | Qt.ControlModifier))
+
+    def _rubber_update(self, point: QPoint):
+        self._rubber_last_global = point
+        if not self._rubber_dragging:
+            if (point - self._rubber_press_global).manhattanLength() < QApplication.startDragDistance():
+                return
+            self._rubber_dragging = True
+            self._rubber_scroll_timer.start()
+        self._update_rubber_geometry()
+
+    def _update_rubber_geometry(self):
+        if not self._rubber_dragging or self._rubber_last_global is None:
             return
+        viewport = self._page_scroll.viewport()
+        local = viewport.mapFromGlobal(self._rubber_last_global)
+        # Clamp the moving endpoint to the visible viewport, not to the
+        # initiating card. The origin remains attached to the original row.
+        local.setX(max(0, min(viewport.width() - 1, local.x())))
+        local.setY(max(0, min(viewport.height() - 1, local.y())))
+        point = self._grid_widget.mapFromGlobal(viewport.mapToGlobal(local))
+        rect = QRect(self._rubber_origin, point).normalized()
+        self._rubber_band.setGeometry(rect)
+        self._rubber_band.show()
+        self._rubber_band.raise_()
 
-        framed: set[int] = set()
-        for i in range(self._grid_layout.count()):
-            item = self._grid_layout.itemAt(i)
-            w = item.widget() if item else None
-            if w is None:
-                continue
-            page_no = w.property("page_no")
-            if page_no is None:
-                continue
-            if rect.intersects(w.geometry()):
-                framed.add(page_no)
+    def _rubber_autoscroll(self):
+        if not self._rubber_dragging or self._rubber_last_global is None:
+            return
+        viewport = self._page_scroll.viewport()
+        local = viewport.mapFromGlobal(self._rubber_last_global)
+        # Proportional edge scrolling, capped to avoid jumping entire rows.
+        y = local.y()
+        margin = 28
+        delta = (-min(48, max(4, (margin - y) // 2)) if y < margin else
+                 min(48, max(4, (y - (viewport.height() - margin)) // 2))
+                 if y >= viewport.height() - margin else 0)
+        if delta:
+            bar = self._page_scroll.verticalScrollBar()
+            bar.setValue(bar.value() + delta)
+            self._update_rubber_geometry()
 
-        # 按住 Shift/Cmd 拖框 = 追加到现有选择；否则拖框结果替换当前选择（类 Finder 行为）
-        if event.modifiers() & (Qt.ShiftModifier | Qt.MetaModifier):
-            self.selected_pages |= framed
-        else:
-            self.selected_pages = framed
-        self._refresh_selection_styles()
+    def _apply_rubber_selection(self):
+        rect = self._rubber_band.geometry()
+        framed = {page for page, card in self._page_frames.items()
+                  if not card.isHidden() and rect.intersects(card.geometry())}
+        previous = set(self.selected_pages)
+        self.selected_pages = self._rubber_base | framed if self._rubber_additive() else framed
+        self._refresh_selection_styles(previous ^ self.selected_pages)
+
+    def _cancel_rubber_selection(self):
+        self._rubber_scroll_timer.stop()
+        self._rubber_band.hide()
+        self._rubber_origin = None
+        self._rubber_press_global = None
+        self._rubber_last_global = None
+        self._rubber_page = None
+        self._rubber_dragging = False
+        self._rubber_base = set()
+
+    def hideEvent(self, event):
+        self._cancel_rubber_selection()
+        super().hideEvent(event)
 
     def _on_thumb_context(self, page_no, pos):
         if page_no not in self.selected_pages:
@@ -1951,6 +2324,7 @@ class PageManagerTab(QWidget):
         menu = QMenu(self)
         menu.addAction(f"第 {page_no} 页 — 设置类型").setEnabled(False)
         menu.addAction("🔍 放大预览", lambda: self._open_page_preview(page_no))
+        menu.addAction("人工标记图文混合页…", lambda: self._split_mixed_page(page_no))
         menu.addSeparator()
         for ttype, label, color in PAGE_TYPES:
             action = menu.addAction(f"  {label}")
@@ -2167,6 +2541,7 @@ class PageManagerTab(QWidget):
         self._stat_label.setText("&nbsp;&nbsp;&nbsp;".join(parts) if parts else "")
 
     def shutdown_cleanup(self) -> None:
+        self._cancel_rubber_selection()
         self._load_generation += 1
         self._scan_process_generation += 1
         self._grid_build_generation += 1

@@ -513,7 +513,7 @@ class MainWindowControllerMixin:
         self._pending_project_hydrated.add(key)
 
     def _save_project_adjudication_snapshot(
-        self, *, reset_journal: bool = False
+        self, *, reset_journal: bool = False, native_collect_document=None
     ) -> dict | None:
         """Freeze a full adjudication checkpoint now and persist it off-thread.
 
@@ -535,6 +535,7 @@ class MainWindowControllerMixin:
             snapshot = self._tab_ocr_compare.project_snapshot_state()
             if not snapshot:
                 return None
+            native_lineage = manager.current_page_lineage_hash() if native_collect_document is not None else None
             journal_marker = (
                 manager.adjudication_event_checkpoint_marker()
                 if reset_journal else None
@@ -581,6 +582,32 @@ class MainWindowControllerMixin:
                             QTimer.singleShot(0, self._tab_workspace.refresh_project_state)
                         except Exception:
                             pass
+                # The multi-model evidence is durable before starting collection.
+                if native_collect_document is not None and is_latest():
+                    try:
+                        from core.native_sparse_recovery import review_project
+                        coverage = review_project(save_manager, native_collect_document, expected_lineage=native_lineage)
+                        save_manager.record_run("native_sparse_coverage_review", status="ok", details=coverage)
+                        print(f"正文防漏复核：{coverage['findings']} 项，待审计报告：{coverage['report']}", flush=True)
+                    except Exception as exc:
+                        save_manager.record_run("native_sparse_coverage_review", status="error", details={"error": str(exc)})
+                    try:
+                        from core.native_glyph_publication import auto_collect
+                        result = auto_collect(workspace_root, project_path, native_collect_document,
+                                              expected_lineage=native_lineage)
+                        save_manager.record_run("native_glyph_auto_collect", status=result.get("status", "ok") if result.get("status")=="skipped" else "ok", details=result)
+                        if result.get("status")=="skipped":
+                            print("原生活字未收集：" + str(result.get("reason", "")), flush=True)
+                    except Exception as exc:
+                        save_manager.record_run("native_glyph_auto_collect", status="error", details={"error": str(exc)})
+                    if is_latest():
+                        try:
+                            from core.native_glyph_candidate_store import collect_project
+                            result = collect_project(workspace_root, project_path, native_collect_document,
+                                                     expected_lineage=native_lineage, allow_unjoined=True)
+                            save_manager.record_run("native_glyph_candidate_audit", status=result.get("status", "ok") if result.get("status")=="skipped" else "ok", details=result)
+                        except Exception as exc:
+                            save_manager.record_run("native_glyph_candidate_audit", status="error", details={"error": str(exc)})
             except Exception as exc:
                 # Mirror the existing stage-persistence error path without ever
                 # touching Qt widgets directly from the worker thread.
@@ -865,7 +892,14 @@ class MainWindowControllerMixin:
         is_running = getattr(worker, "isRunning", None)
         return bool(callable(is_running) and is_running())
 
-    def _import_dropped_sources(self, sources: list[str]) -> bool:
+    @staticmethod
+    def _dropped_folder_name(event) -> str:
+        mime = event.mimeData()
+        paths = [Path(u.toLocalFile()) for u in mime.urls() if u.isLocalFile()] if mime.hasUrls() else []
+        folders = [path for path in paths if path.is_dir()]
+        return (folders[0].name or "新项目") if folders else ""
+
+    def _import_dropped_sources(self, sources: list[str], *, folder_name: str = "") -> bool:
         from ui.pages.import_sources import import_label
         from ui.common.toast import notify
         from ui.common.interaction_logic import drop_decision
@@ -878,6 +912,9 @@ class MainWindowControllerMixin:
             return True
 
         self._goto(SECTION_PAGE)
+        if folder_name:
+            self._tab_pages._import_folder_as_new_project(list(sources), folder_name)
+            return True
         label = import_label(sources, "导入文件")
         imported = self._tab_pages._import_sources_into_project(list(sources), label)
         if imported:
@@ -916,7 +953,7 @@ class MainWindowControllerMixin:
                 event.acceptProposedAction()
                 return True
             self._hide_drop_overlay()
-            handled = self._import_dropped_sources(sources)
+            handled = self._import_dropped_sources(sources, folder_name=self._dropped_folder_name(event))
             if handled:
                 event.acceptProposedAction()
             return handled
@@ -937,13 +974,17 @@ class MainWindowControllerMixin:
     def dropEvent(self, event) -> None:
         self._hide_drop_overlay()
         sources = self._dropped_sources(event)
-        if self._import_dropped_sources(sources):
+        if self._import_dropped_sources(sources, folder_name=self._dropped_folder_name(event)):
             event.acceptProposedAction()
         else:
             event.ignore()
 
     def closeEvent(self, event):
         """Invalidate every workspace task and release retained temporary files."""
+        if self._tab_pages.folder_import_in_progress():
+            event.ignore()
+            notify(self, "正在保存新项目，请等待导入完成后再关闭窗口。", "warning")
+            return
         if getattr(self, "_ocr_project_reset_signals", None) is not None:
             event.ignore()
             return
@@ -1102,7 +1143,8 @@ class MainWindowControllerMixin:
             "book": (SECTION_PAGE, None),
             "ocr": (SECTION_OCR, 0),
             "pdf": (SECTION_OCR, 1),
-            "ai_image": (SECTION_OCR, 2),
+            # Compatibility alias: the former third OCR workspace no longer exists.
+            "ai_image": (SECTION_OCR, 0),
             "format": (SECTION_FORMAT, None),
             "ocr_compare": (SECTION_PROOF, 0),
             "image_text": (SECTION_PROOF, "decision"),
@@ -1169,9 +1211,11 @@ class MainWindowControllerMixin:
         if timer is None:
             timer = self._section_activation_timer = QTimer(self)
             timer.setSingleShot(True)
-            timer.setInterval(16)
+            timer.setInterval(0)
             timer.timeout.connect(self._activate_visible_section)
-        timer.start()
+        # Coalesce a burst of clicks without continually postponing activation.
+        if not timer.isActive():
+            timer.start()
 
     def _activate_visible_section(self) -> None:
         idx = self._stack.currentIndex()
@@ -1179,7 +1223,7 @@ class MainWindowControllerMixin:
         self._ui_settings.setValue("reference_ui/last_section", idx)
         if idx == SECTION_OCR:
             subtab = self._ocr_section.current_index()
-            key = {0: "ocr", 1: "pdf_text", 2: "ai_image"}.get(subtab, "ocr")
+            key = {0: "ocr", 1: "pdf_text"}.get(subtab, "ocr")
         else:
             key = {
                 SECTION_WORKSPACE: "workspace",
@@ -1486,7 +1530,10 @@ class MainWindowControllerMixin:
                     result.append(str(value))
             return tuple(result)
 
-        signature = normalized(images)
+        restoring_pages = bool(getattr(self._tab_pages, "_project_restore_in_progress", False))
+        # load_page_state already resolves each persisted path before Page
+        # Manager emits it. Avoid a second filesystem lookup for every page.
+        signature = tuple(str(value) for value in images) if restoring_pages else normalized(images)
         previous = getattr(self, "_active_page_image_signature", ())
         current_doc_paths = normalized(
             p.image_path for p in getattr(self._doc, "pages", []) if getattr(p, "image_path", "")
@@ -1496,7 +1543,6 @@ class MainWindowControllerMixin:
         # in a background thread.  In that case the resulting document already
         # belongs to these images, so the late pages_loaded signal must not wipe it.
         same_as_current_doc = bool(current_doc_paths) and current_doc_paths == signature
-        restoring_pages = bool(getattr(self._tab_pages, "_project_restore_in_progress", False))
         if signature != previous and not same_as_current_doc:
             # A user import can finish while the delayed project-restore worker
             # from project activation is still parsing an older current-stage
@@ -1611,7 +1657,7 @@ class MainWindowControllerMixin:
 
         def load_multi_result_and_save(data=payload, generation=load_generation):
             self._tab_ocr_compare.set_results(data, generation=generation)
-            self._save_project_adjudication_snapshot(reset_journal=True)
+            self._save_project_adjudication_snapshot(reset_journal=True, native_collect_document=fused.to_dict())
 
         QTimer.singleShot(0, load_multi_result_and_save)
 

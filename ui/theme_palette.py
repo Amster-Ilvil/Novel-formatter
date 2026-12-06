@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import colorsys
+from functools import lru_cache
 import re
 
 THEME_LIGHT = "light"
@@ -210,6 +211,7 @@ def _convert_value(value: str, prop: str) -> str:
     return _NAMED_COLOR_RE.sub(lambda m: _convert_named_for_property(m.group(0), prop), value)
 
 
+@lru_cache(maxsize=256)
 def darken_stylesheet(style: str) -> str:
     """Convert QSS colours by declaration semantics.
 

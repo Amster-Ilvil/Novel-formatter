@@ -205,6 +205,7 @@ def estimate_model_reliability(
     calibration deterministic without ground truth.
     """
     model_labels = [str(label or f"model_{i + 1}") for i, label in enumerate(labels)]
+    families = [model_family(label) for label in model_labels]
     totals = [0] * len(model_labels)
     usable = [0] * len(model_labels)
     anchor_total = [0] * len(model_labels)
@@ -214,11 +215,14 @@ def estimate_model_reliability(
         row = list(raw_row)
         while len(row) < len(model_labels):
             row.append("")
-        keys = [standard_japanese_key(text) if is_usable_candidate(text) else "" for text in row[:len(model_labels)]]
+        keys = []
         for i, text in enumerate(row[:len(model_labels)]):
             totals[i] += 1
             if is_usable_candidate(text):
                 usable[i] += 1
+                keys.append(standard_japanese_key(text))
+            else:
+                keys.append("")
 
         for i in range(len(model_labels)):
             if not keys[i]:
@@ -229,7 +233,7 @@ def estimate_model_reliability(
                 if j == i or not key:
                     continue
                 other_counts[key] += 1
-                other_groups[key].add(model_family(model_labels[j]))
+                other_groups[key].add(families[j])
             anchors = [
                 key for key, count in other_counts.items()
                 if count >= 2 and len(other_groups[key]) >= 2
@@ -271,7 +275,7 @@ def estimate_model_reliability(
             reason = "insufficient_anchor_rows_neutral_weight"
         output[label] = ModelReliability(
             label=label,
-            family=model_family(label),
+            family=families[i],
             usable_ratio=use_ratio,
             anchor_count=anchors,
             anchor_correct=correct,

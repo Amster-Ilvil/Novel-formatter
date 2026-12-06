@@ -113,7 +113,8 @@ def _sanitize_local_stylesheet(widget: QWidget) -> None:
 def _set_button_palette(button: QPushButton, enabled_text: str, disabled_text: str) -> None:
     """Set palette fallbacks for platform styles that ignore part of QSS."""
     try:
-        palette = button.palette()
+        previous = button.palette()
+        palette = QPalette(previous)
         for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
             palette.setColor(group, QPalette.ColorRole.ButtonText, QColor(enabled_text))
             palette.setColor(group, QPalette.ColorRole.WindowText, QColor(enabled_text))
@@ -127,7 +128,8 @@ def _set_button_palette(button: QPushButton, enabled_text: str, disabled_text: s
             QPalette.ColorRole.WindowText,
             QColor(disabled_text),
         )
-        button.setPalette(palette)
+        if palette != previous:
+            button.setPalette(palette)
     except RuntimeError:
         return
 
@@ -213,39 +215,57 @@ class NoWhiteClickableGuard(QObject):
         QEvent.Type.EnabledChange,
     }
 
+    # Only these dynamic properties influence contrast. Internal bookkeeping,
+    # progress indicators and application-specific state must not repolish Qt.
+    _CONTRAST_PROPERTIES = {b"role", b"dialogRole", b"nfClickable"}
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._processing: set[int] = set()
+
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        event_type = event.type()
+        if event_type not in self._EVENTS:
+            return False
+        if event_type == QEvent.Type.DynamicPropertyChange:
+            if bytes(event.propertyName()) not in self._CONTRAST_PROPERTIES:
+                return False
+        if not isinstance(watched, (QAbstractButton, QTabBar, QLabel)):
+            return False
         app = QApplication.instance()
         if app is not None and app.property("nfSuspendClickableGuard"):
             return False
-        if event.type() not in self._EVENTS or not isinstance(watched, QWidget):
+        key = id(watched)
+        if key in self._processing:
             return False
-
-        if isinstance(watched, QAbstractButton):
-            # Show/Polish fire repeatedly while complex workspaces are being
-            # inserted. Once a control has passed the guard, those events do
-            # not need another palette/QSS rewrite. Style/property changes are
-            # still revalidated so runtime theme and role changes remain safe.
-            already_ready = watched.property("nfContrastGuardReady") is True
-            if already_ready and event.type() in {QEvent.Type.Show, QEvent.Type.Polish, QEvent.Type.EnabledChange}:
+        self._processing.add(key)
+        try:
+            if watched.property("nfNoWhiteGuardBusy"):
                 return False
-            if watched.property("nfNoWhiteClickable") is not True:
-                watched.setProperty("nfNoWhiteClickable", True)
-            _sanitize_local_stylesheet(watched)
-            if isinstance(watched, QPushButton):
-                _ensure_push_button_contrast(watched)
-            watched.setProperty("nfContrastGuardReady", True)
-        elif isinstance(watched, QTabBar):
-            if watched.property("nfNoWhiteClickable") is not True:
-                watched.setProperty("nfNoWhiteClickable", True)
-            _sanitize_local_stylesheet(watched)
-        elif isinstance(watched, QLabel) and _is_clickable_text_label(watched):
-            if watched.property("nfClickable") is not True:
-                watched.setProperty("nfClickable", True)
-            _sanitize_local_stylesheet(watched)
-
-        # Every runtime-created child receives its own Show/Polish event, so a
-        # queued second pass for the parent is redundant and creates hundreds
-        # of zero-timeout callbacks during OCR/page construction.
+            if isinstance(watched, QAbstractButton):
+                already_ready = watched.property("nfContrastGuardReady") is True
+                if already_ready and event_type in {QEvent.Type.Show, QEvent.Type.Polish, QEvent.Type.EnabledChange}:
+                    return False
+                if watched.property("nfNoWhiteClickable") is not True:
+                    watched.setProperty("nfNoWhiteClickable", True)
+                _sanitize_local_stylesheet(watched)
+                if isinstance(watched, QPushButton):
+                    _ensure_push_button_contrast(watched)
+                if not already_ready:
+                    watched.setProperty("nfContrastGuardReady", True)
+            elif isinstance(watched, QTabBar):
+                if watched.property("nfNoWhiteClickable") is not True:
+                    watched.setProperty("nfNoWhiteClickable", True)
+                _sanitize_local_stylesheet(watched)
+            elif _is_clickable_text_label(watched):
+                if watched.property("nfClickable") is not True:
+                    watched.setProperty("nfClickable", True)
+                _sanitize_local_stylesheet(watched)
+        except RuntimeError:
+            # A transient Qt wrapper may disappear during native reparenting.
+            pass
+        finally:
+            self._processing.discard(key)
         return False
 
     @staticmethod

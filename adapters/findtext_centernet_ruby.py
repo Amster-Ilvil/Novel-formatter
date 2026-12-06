@@ -54,7 +54,7 @@ from engine.ruby_anchor_core import resolve_annotation_for_text, resolve_exact
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_ROOT = ROOT / ".ocr-runtimes" / "findtext-centernet"
-DEFAULT_SOURCE_DIR = RUNTIME_ROOT / "src"
+DEFAULT_SOURCE_DIR = RUNTIME_ROOT / "src-c1061f171e11-onnx"
 DEFAULT_VENV_DIR = ROOT / ".venv-findtext-centernet"
 WORKER_SCRIPT = Path(__file__).parent / "findtext_centernet_worker.py"
 UPSTREAM_COMMIT = "295bc88703039f9a83eef8146c743c94cf728b96"
@@ -79,81 +79,34 @@ SOURCE_BLOB_SHA1 = {
     "util_func.py": "30fa12ddc8d900902ca57032cbb0ac6005e1350d",
 }
 
-# Pinned v3 weights. Exact LFS size/hash prevent a >1 MB partial file from being
-# mistaken for a valid model after a broken connection.
-UPSTREAM_WEIGHT_REVISION = "b426acc08a5976ec804084eefb1c987709f2e34d"
-MODEL_SPECS = {
-    "model.pt": {
-        "size": 1053713502,
-        "sha256": "fe71aaee3ee9dc2b0364021ac4907d997ea3b43c7a8df996788c958b039752e9",
-        "urls": (
-            f"https://huggingface.co/lithium0003/findtextCenterNet/resolve/{UPSTREAM_WEIGHT_REVISION}/model.pt?download=true",
-            "https://huggingface.co/datasets/lithium0003/findtextCenterNet_dataset/resolve/main/model.pt?download=true",
-        ),
-    },
-    "model3.pt": {
-        "size": 437420605,
-        "sha256": "16cbe15e60c44edf48090046723ed942665a6bc243593a0f833682d0c195e062",
-        "urls": (
-            f"https://huggingface.co/lithium0003/findtextCenterNet/resolve/{UPSTREAM_WEIGHT_REVISION}/model3.pt?download=true",
-            "https://huggingface.co/datasets/lithium0003/findtextCenterNet_dataset/resolve/main/model3.pt?download=true",
-        ),
-    },
-}
-MODEL_URLS = {name: spec["urls"][0] for name, spec in MODEL_SPECS.items()}
-
-# Upstream run_ocr.py selects CoreML -> ONNX -> Torch solely from the files
-# present in its own project root.  Match that contract instead of forcing the
-# 1.49 GB Torch checkpoint path on every platform.
-COREML_SPECS = {
-    "TextDetector.mlpackage.tar.gz": {
-        # Hugging Face currently serves the pinned artifact at 450,029,932
-        # bytes; keep the live object metadata aligned so a valid download is
-        # not rejected as the obsolete 44-byte-short variant.
-        "size": 450_029_932,
-        "sha256": "bf172ec0b78f69e9becbdcde630486254acadad48e523171eaca53c804b274a2",
-        "output": "TextDetector.mlpackage",
-    },
-    "TransformerEncoder.mlpackage.tar.gz": {
-        "size": 79_177_068,
-        # Current Hugging Face object hash for the pinned encoder archive.
-        "sha256": "eefc3c4a06b8a86e49edfdb77c9c9e850d3fbca13ec7fc980a564de6b6c55d1b",
-        "output": "TransformerEncoder.mlpackage",
-    },
-    "TransformerDecoder.mlpackage.tar.gz": {
-        # The pinned Hugging Face object currently resolves to this 18-byte
-        # shorter revision of the decoder archive.
-        "size": 119_118_317,
-        "sha256": "65e4408c3b1ad1575b96ab98e933b13c108f5b12402bf6def0b3fc02c9227440",
-        "output": "TransformerDecoder.mlpackage",
-    },
-}
-# The pinned upstream source keeps a 400-token transformer window, while the
-# official CoreML packages currently published for findtextCenterNet declare a
-# 100-token encoder/decoder window.  Keep this value scoped to CoreML; ONNX and
-# Torch continue to use the upstream constants unchanged.
-COREML_TRANSFORMER_LENGTH = 100
+# Exact model snapshot used in the 2026-12-01 407-page validation.
+# CodeDecoder.onnx is not referenced by the pinned upstream run_ocr.py;
+# only the three inference artifacts below are required.
+UPSTREAM_WEIGHT_REVISION = "c1061f171e1147ad25d619cbaad795606cc2df88"
 ONNX_SPECS = {
     "TextDetector.quant.onnx": {
-        "size": 246_826_507,
-        "sha256": "f24daa7cd2280fd4db8b1ba387c7f777bdef805c166a489733690cac283eb3ac",
+        "size": 245_386_307,
+        "sha256": "0bbd5abf3c8561dff23547715bda2900b065e3a25a9296f4530e7ae97af73866",
     },
     "TransformerEncoder.onnx": {
-        "size": 175_284_069,
-        "sha256": "7a78c1bd6b721c4919bf016a4a83c158f2639fd0d1eee929b93b92d8f92de27c",
+        "size": 251_760_914,
+        "sha256": "dfefc70e6ea2a0f6c0bf02e0ebbb44f5336d679762ad9792ad6a7a6a0233c073",
     },
     "TransformerDecoder.onnx": {
-        "size": 264_681_314,
-        "sha256": "5c07594e1caad88a5934361610e9a34cc55ee558e941f8feb8559fc61be8bb0f",
+        "size": 391_687_956,
+        "sha256": "4ac84a74bd021d3c189293acb3d35cd399c2d14b486f07f089e3cd1593379c6a",
     },
 }
+# Retain the isolated historical utility for older project/test tooling only;
+# it is no longer called by runtime preparation.
+COREML_TRANSFORMER_LENGTH = 100
 HF_MODEL_REPO = "lithium0003/findtextCenterNet"
 CACHE_RUNTIME_ID = hashlib.sha256(
-    (UPSTREAM_COMMIT + "|" + "|".join(SOURCE_ARCHIVE_URLS) + "|" + "|".join(
-        f"{name}={spec['sha256']}:{spec['size']}" for name, spec in sorted(MODEL_SPECS.items())
+    (UPSTREAM_COMMIT + "|" + UPSTREAM_WEIGHT_REVISION + "|static-contract-v41-onnx|" + "|".join(
+        f"{name}={spec['sha256']}:{spec['size']}" for name, spec in sorted(ONNX_SPECS.items())
     )).encode("utf-8")
 ).hexdigest()[:24]
-DEFAULT_CACHE_DIR = RUNTIME_ROOT / "cache-v1"
+DEFAULT_CACHE_DIR = RUNTIME_ROOT / "cache-c1061f171e11-onnx"
 _RUNTIME_PREPARE_LOCK = threading.RLock()
 RUBY_RE = re.compile(r"[｜|]([^《\n]+)《([^》\n]+)》")
 _TEXT_TYPES = {
@@ -314,7 +267,7 @@ def runtime_ready(source_dir: Path | None = None) -> tuple[bool, str]:
         return False, "findtextCenterNet 源码未准备完整"
     backend = _ready_backend(source)
     if not backend:
-        return False, "缺少完整的 CoreML / ONNX / Torch 任一上游推理后端"
+        return False, "缺少或未通过校验的新版 Ruby ONNX 权重（或目录含冲突旧模型）"
     if not _linedetect_path(source).exists():
         return False, f"缺少 {_linedetect_path(source).name}"
     if not python.exists():
@@ -677,50 +630,36 @@ def _validate_artifact(path: Path, spec: dict) -> None:
     )
 
 
-def _backend_ready(source_dir: Path, backend: str) -> bool:
-    backend = str(backend or "").strip().lower()
+def _competing_models(source_dir: Path) -> bool:
+    # The upstream import chooses CoreML before ONNX and may choose a different
+    # detector if present. Fail closed rather than silently use stale weights.
+    return any((source_dir / name).exists() for name in (
+        "TextDetector.mlpackage", "TransformerEncoder.mlpackage",
+        "TransformerDecoder.mlpackage", "TextDetector.onnx",
+    ))
+
+
+def _onnx_artifact_ready(path: Path, spec: dict) -> bool:
     try:
-        if backend == "coreml":
-            return all(
-                (source_dir / str(spec["output"])).is_dir()
-                and (source_dir / str(spec["output"]) / "Manifest.json").is_file()
-                for spec in COREML_SPECS.values()
-            )
-        if backend == "onnx":
-            return all(
-                (source_dir / name).is_file()
-                and (source_dir / name).stat().st_size == int(spec["size"])
-                for name, spec in ONNX_SPECS.items()
-            )
-        if backend == "torch":
-            return all(
-                (source_dir / name).is_file()
-                and (source_dir / name).stat().st_size == int(spec["size"])
-                for name, spec in MODEL_SPECS.items()
-            )
+        return (path.is_file() and path.stat().st_size == int(spec["size"])
+                and file_sha256(path) == spec["sha256"])
     except OSError:
         return False
-    return False
+
+
+def _backend_ready(source_dir: Path, backend: str) -> bool:
+    return (str(backend).lower() == "onnx" and not _competing_models(source_dir)
+            and all(_onnx_artifact_ready(source_dir / name, spec)
+                    for name, spec in ONNX_SPECS.items()))
 
 
 def _ready_backend(source_dir: Path) -> str:
-    # Keep the exact priority used by upstream run_ocr.py.
-    for backend in ("coreml", "onnx", "torch"):
-        if _backend_ready(source_dir, backend):
-            return backend
-    return ""
+    return "onnx" if _backend_ready(source_dir, "onnx") else ""
 
 
 def _preferred_new_backend() -> str:
-    override = str(os.environ.get("NOVEL_FORMATTER_FINDTEXT_BACKEND", "auto") or "auto").strip().lower()
-    aliases = {"ml": "coreml", "core_ml": "coreml", "ort": "onnx", "pytorch": "torch"}
-    override = aliases.get(override, override)
-    if override in {"coreml", "onnx", "torch"}:
-        return override
-    # Upstream itself prefers CoreML first. On macOS, use the official
-    # pre-converted CoreML packages rather than forcing 1.49 GB of Torch
-    # checkpoints. Other platforms prefer the official quantized ONNX path.
-    return "coreml" if sys.platform == "darwin" else "onnx"
+    # Ignore old preferences, including explicit CoreML/Torch overrides.
+    return "onnx"
 
 
 def _safe_extract_mlpackage(archive: Path, source_dir: Path, output_name: str) -> None:
@@ -1485,16 +1424,49 @@ def _install_source(source_dir: Path, log_callback=None) -> None:
     finally:
         shutil.rmtree(extract_root, ignore_errors=True)
 
+def _apply_onnx_torchless_compat(source_dir: Path) -> None:
+    """Make the pinned upstream ONNX path importable without PyTorch.
+
+    Upstream's shared NumPy/Torch helper imports Torch only to special-case
+    tensor cloning in ``calc_predid``. The active ONNX backend passes NumPy
+    arrays, so the large Torch runtime is unnecessary. Apply this tiny, known
+    compatibility edit after each source install; archive hashes are still
+    checked against the unmodified upstream source before extraction.
+    """
+    path = source_dir / "util_func.py"
+    if not path.is_file():
+        return
+    original = path.read_text(encoding="utf-8")
+    if "import torch" not in original:
+        return
+    updated = original.replace(
+        "import torch\n",
+        "try:\n    import torch\nexcept ImportError:\n    torch = None\n",
+        1,
+    )
+    updated = updated.replace(
+        "if torch.is_tensor(t[j]):",
+        "if torch is not None and torch.is_tensor(t[j]):",
+        1,
+    )
+    if updated == original or "if torch.is_tensor(t[j]):" in updated:
+        raise RuntimeError("findtextCenterNet ONNX 无 Torch 兼容补丁无法识别固定上游代码")
+    temporary = path.with_name(path.name + ".onnx-compat-tmp")
+    try:
+        temporary.write_text(updated, encoding="utf-8", newline="")
+        shutil.copymode(path, temporary)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _ensure_venv(source_dir: Path, log_callback=None) -> Path:
     python = _runtime_python(source_dir)
     if source_dir != DEFAULT_SOURCE_DIR and python.exists():
         return python
-    # Use the same idempotent venv manager as Hayai/48px/Paddle adapters.
-    # A valid existing environment is reused silently; package installation only
-    # runs when the import marker is actually missing.
+    # This deployment contains only the pinned ONNX inference weights. Keep its
+    # environment free of the obsolete Torch/CoreML training runtime.
     packages = [
-        os.environ.get("NOVEL_FORMATTER_FINDTEXT_TORCH", "torch>=2.3,<3"),
-        os.environ.get("NOVEL_FORMATTER_FINDTEXT_TORCHVISION", "torchvision>=0.18,<1"),
         "numpy>=1.26,<3",
         "Pillow>=10,<13",
         # Official HF model repo is Xet-backed. huggingface_hub >=0.32 pulls
@@ -1502,14 +1474,9 @@ def _ensure_venv(source_dir: Path, log_callback=None) -> Path:
         # environments upgraded in-place.
         "huggingface_hub>=0.32,<2",
         "hf_xet>=1.1,<2",
+        "onnxruntime>=1.18,<2",
     ]
-    marker = "import torch, torchvision, numpy, huggingface_hub; from PIL import Image; assert torch.__version__"
-    if sys.platform == "darwin":
-        packages.append("coremltools>=8,<10")
-        marker += "; import coremltools"
-    else:
-        packages.append("onnxruntime>=1.18,<2")
-        marker += "; import onnxruntime"
+    marker = "import numpy, huggingface_hub, onnxruntime; from PIL import Image"
     return ensure_venv(
         DEFAULT_VENV_DIR,
         label="findtextCenterNet Ruby",
@@ -1642,18 +1609,14 @@ def _local_runtime_only(source: Path) -> tuple[Path, Path]:
         raise _offline_runtime_error("源码", source)
     backend = _ready_backend(source)
     if not backend:
-        raise _offline_runtime_error("模型权重", source, "缺少完整的 CoreML、ONNX 或 Torch 后端")
+        raise _offline_runtime_error("模型权重", source, "缺少或未通过校验的新版 Ruby ONNX 权重（或目录含冲突旧模型）")
     python = _runtime_python(source)
     if not python.is_file():
         raise _offline_runtime_error("Python 解释器", python)
     linedetect = _linedetect_path(source)
     if not linedetect.is_file():
         raise _offline_runtime_error("linedetect 可执行文件", linedetect)
-    check = "import torch, torchvision, numpy; from PIL import Image"
-    if backend == "coreml":
-        check += "; import coremltools"
-    elif backend == "onnx":
-        check += "; import onnxruntime"
+    check = "import numpy, huggingface_hub, onnxruntime; from PIL import Image"
     # This subprocess only probes local imports. Never runs installers or git.
     env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", PIP_NO_INDEX="1")
     try:
@@ -1675,84 +1638,38 @@ def prepare_runtime(*, log_callback=None, allow_download: bool | None = None) ->
     """
     with _RUNTIME_PREPARE_LOCK:
         source = _source_dir()
+        if source == DEFAULT_SOURCE_DIR and _source_tree_ready(source):
+            _apply_onnx_torchless_compat(source)
         if not _ruby_install_is_allowed(allow_download):
             return _local_runtime_only(source)
         if source == DEFAULT_SOURCE_DIR:
             _install_source(source, log_callback=log_callback)
+            _apply_onnx_torchless_compat(source)
         elif not _source_tree_ready(source):
             raise RuntimeError(f"指定的 findtextCenterNet 目录不完整或无效：{source}")
         python = _ensure_venv(source, log_callback=log_callback)
 
-        # If any upstream-supported backend is already complete, keep it. This
-        # avoids downloading CoreML/ONNX merely because the user previously
-        # finished the Torch weights. Otherwise prepare the platform-native
-        # backend that upstream run_ocr.py already knows how to select.
+        if _competing_models(source):
+            raise RuntimeError("Ruby 新版 ONNX 目录含旧 CoreML 或非量化 Detector；请使用独立新版目录，不会回退旧版。")
         backend = _ready_backend(source)
         if not backend:
             backend = _preferred_new_backend()
-            _emit(log_callback, f"🧭 findtextCenterNet：按原项目后端优先级准备 {backend.upper()} 运行文件")
-
-            if backend == "coreml":
-                download_dir = RUNTIME_ROOT / "downloads"
-                for name, spec in COREML_SPECS.items():
-                    output = source / str(spec["output"])
-                    if output.is_dir():
-                        continue
-                    archive = download_dir / name
-                    if not archive.exists() or archive.stat().st_size != int(spec["size"]):
-                        if not _hf_xet_download(python, filename=name, target=archive, spec=spec, log_callback=log_callback):
-                            _download(
-                                f"https://huggingface.co/{HF_MODEL_REPO}/resolve/{UPSTREAM_WEIGHT_REVISION}/{name}?download=true",
-                                archive, label=f"下载 {name}", log_callback=log_callback,
-                                expected_size=int(spec["size"]),
-                                validate=lambda path, spec=spec: _validate_artifact(path, spec),
-                                attempts_per_transport=4,
-                            )
-                    _validate_artifact(archive, spec)
-                    _safe_extract_mlpackage(archive, source, str(spec["output"]))
-
-            elif backend == "onnx":
-                for name, spec in ONNX_SPECS.items():
-                    target = source / name
-                    if target.exists() and target.stat().st_size == int(spec["size"]):
-                        continue
-                    if not _hf_xet_download(python, filename=name, target=target, spec=spec, log_callback=log_callback):
-                        _download(
-                            f"https://huggingface.co/{HF_MODEL_REPO}/resolve/{UPSTREAM_WEIGHT_REVISION}/{name}?download=true",
-                            target, label=f"下载 {name}", log_callback=log_callback,
-                            expected_size=int(spec["size"]),
-                            validate=lambda path, spec=spec: _validate_artifact(path, spec),
-                            attempts_per_transport=4,
-                        )
-
-            else:  # torch
-                for name, spec in MODEL_SPECS.items():
-                    target = source / name
-                    expected_size = int(spec["size"])
-                    expected_hash = str(spec["sha256"])
-                    if target.exists() and target.stat().st_size == expected_size:
-                        continue
-                    validator = lambda path, size=expected_size, digest=expected_hash: _validate_model(
-                        path, expected_size=size, expected_sha256=digest
+            _emit(log_callback, "🧭 findtextCenterNet：准备新版 Ruby ONNX（c1061f171e11）")
+            for name, spec in ONNX_SPECS.items():
+                target = source / name
+                if _onnx_artifact_ready(target, spec):
+                    continue
+                validator = lambda path, spec=spec: _validate_artifact(path, spec)
+                # Reuse verified files from existing Hugging Face cache first.
+                if not _seed_huggingface_cached_model(target, name=name, validate=validator, log_callback=log_callback) and not _hf_xet_download(
+                    python, filename=name, target=target, spec=spec, log_callback=log_callback
+                ):
+                    _download(
+                        f"https://huggingface.co/{HF_MODEL_REPO}/resolve/{UPSTREAM_WEIGHT_REVISION}/{name}?download=true",
+                        target, label=f"下载 {name}", log_callback=log_callback,
+                        expected_size=int(spec["size"]), validate=validator,
+                        attempts_per_transport=4,
                     )
-                    reused_hf = _seed_huggingface_cached_model(
-                        target, name=name, validate=validator, log_callback=log_callback
-                    )
-                    if not reused_hf and not _hf_xet_download(
-                        python, filename=name, target=target, spec=spec, log_callback=log_callback
-                    ):
-                        _download(
-                            spec["urls"], target, label=f"下载 {name}", log_callback=log_callback,
-                            expected_size=expected_size, validate=validator,
-                            local_env=(
-                                "NOVEL_FORMATTER_FINDTEXT_MODEL_FILE" if name == "model.pt"
-                                else "NOVEL_FORMATTER_FINDTEXT_MODEL3_FILE"
-                            ),
-                            attempts_per_transport=4,
-                        )
-
-        if _ready_backend(source) == "coreml":
-            _align_coreml_transformer_length(source, log_callback=log_callback)
         _compile_linedetect(source, log_callback=log_callback)
         ready, detail = runtime_ready(source)
         if not ready:
@@ -1763,7 +1680,7 @@ def prepare_runtime(*, log_callback=None, allow_download: bool | None = None) ->
             mark_runtime_ready(
                 "findtext_centernet_ruby",
                 upstream="lithium0003/findtextCenterNet", commit=UPSTREAM_COMMIT,
-                backend=active_backend,
+                backend=active_backend, weight_revision=UPSTREAM_WEIGHT_REVISION,
             )
         except Exception:
             pass
@@ -2142,10 +2059,9 @@ class FindtextCenterNetSession:
         if stage == "upstream_import":
             self._log(
                 "findtext · worker started · "
-                f"Python {data.get('python', '?')} · Torch {data.get('torch', '?')} · "
-                f"CoreML Tools {data.get('coremltools', '?')}"
+                f"Python {data.get('python', '?')} · ONNX Runtime {data.get('onnxruntime', '?')}"
             )
-            self._log("findtext · importing pinned upstream; CoreML models initialize during this step")
+            self._log("findtext · importing pinned upstream ONNX worker")
         elif stage == "roi_started":
             self._log(
                 f"🔎 findtext ROI {data.get('index', '?')}/{data.get('total', '?')} · inference started"
@@ -2301,6 +2217,9 @@ class FindtextCenterNetSession:
             self.close()
             raise FindtextWorkerStartupError(error)
         self.backend = str(ready.get("backend") or "")
+        if self.backend != "onnx" and _ready_backend(self.source_dir) == "onnx":
+            self.close()
+            raise FindtextWorkerStartupError("Ruby 新版 ONNX 未被实际加载，禁止回退旧版")
         self._stage = "ready"
         self._log(
             f"✅ findtextCenterNet 上游原生 worker 已就绪 · backend={self.backend or 'unknown'} · 模型仅加载一次",
@@ -2528,7 +2447,7 @@ def _shared_findtext_session(
     # Do not resolve this path.  A venv's bin/python is commonly a symlink to
     # the base interpreter; resolving it makes the child skip the venv.
     python = Path(os.path.abspath(Path(python).expanduser()))
-    fingerprint = runtime_fingerprint(source_dir, upstream_commit=UPSTREAM_COMMIT)
+    fingerprint = runtime_fingerprint(source_dir, upstream_commit=UPSTREAM_COMMIT + ":" + UPSTREAM_WEIGHT_REVISION)
     key = (str(source_dir), str(python), fingerprint)
 
     with _SHARED_FINDTEXT_PROTOCOL_LOCK:
@@ -2550,7 +2469,7 @@ def _shared_findtext_session(
                 stale = None
                 session.cancel_check = cancel_check
                 session.log_callback = log_callback
-                _emit(log_callback, "⚡ findtextCenterNet 复用已加载 Ruby 模型，跳过本轮 CoreML/ONNX 冷启动。")
+                _emit(log_callback, "⚡ findtextCenterNet 复用已加载 Ruby 模型，跳过本轮新版 ONNX 冷启动。")
         if stale is not None:
             try:
                 stale.close()
@@ -2756,6 +2675,7 @@ def detect_ruby_lines(
     roi_max_columns: int = 10,
     diagnostics: dict | None = None,
     allow_download: bool | None = None,
+    full_payload_callback: Callable[[int, str, dict], None] | None = None,
 ) -> tuple[list[RubyLine], int]:
     """Return structured Ruby lines without making findtextCenterNet scan blindly.
 
@@ -2769,6 +2689,18 @@ def detect_ruby_lines(
     findtextCenterNet would receive (full page or an original-page ROI crop).
     """
     page_images = _text_page_images(document)
+    if full_payload_callback is not None:
+        # Combined body + Ruby must also discover pages with no ordinary OCR text.
+        # Explicit Page Manager non-OCR assets remain excluded.
+        if scan_mode != "full_page":
+            raise ValueError("正文证据必须来自独立原始整页，不能来自 ROI")
+        from engine.page_ocr_policy import should_skip_page_ocr
+        page_images = [(int(p.page_no), str(p.image_path)) for p in document.pages
+                       if p.image_path and not should_skip_page_ocr(p.page_type)]
+    original_paths = dict(page_images)
+    def collect_full(page_no, payload):
+        if full_payload_callback is not None:
+            full_payload_callback(page_no, original_paths[page_no], payload)
     if diagnostics is not None:
         diagnostics.clear()
     if not page_images:
@@ -2844,6 +2776,7 @@ def detect_ruby_lines(
             if callable(cancel_check) and cancel_check():
                 raise InterruptedError("Ruby 识别已停止")
             payload = runner(page_no, image_path) or {}
+            collect_full(page_no, payload)
             lines.extend(_parse_payload(page_no, payload))
             if progress_callback:
                 progress_callback(index, len(page_images), Path(image_path).name)
@@ -2911,7 +2844,7 @@ def detect_ruby_lines(
             cache_source = _source_dir()
             if _ready_backend(cache_source):
                 cache_runtime_id = runtime_fingerprint(
-                    cache_source, upstream_commit=UPSTREAM_COMMIT
+                    cache_source, upstream_commit=UPSTREAM_COMMIT + ":" + UPSTREAM_WEIGHT_REVISION
                 )
             else:
                 cache_runtime_id = CACHE_RUNTIME_ID
@@ -2950,6 +2883,7 @@ def detect_ruby_lines(
                 except Exception:
                     payload = None
                 if isinstance(payload, dict):
+                    collect_full(page_no, payload)
                     all_lines.extend(_parse_payload(
                         page_no, payload, offset_x=offset_x, offset_y=offset_y
                     ))
@@ -2973,7 +2907,7 @@ def detect_ruby_lines(
                 # accidentally reuse stale Ruby JSON.  Check the final key once
                 # more before inference (useful after runtime restoration).
                 final_runtime_id = runtime_fingerprint(
-                    source_dir, upstream_commit=UPSTREAM_COMMIT
+                    source_dir, upstream_commit=UPSTREAM_COMMIT + ":" + UPSTREAM_WEIGHT_REVISION
                 )
                 if final_runtime_id != cache_runtime_id:
                     still_pending = []
@@ -2990,6 +2924,7 @@ def detect_ruby_lines(
                         cache_keys[staged_path] = key
                         payload = cache.get(key)
                         if isinstance(payload, dict):
+                            collect_full(page_no, payload)
                             all_lines.extend(_parse_payload(
                                 page_no, payload, offset_x=offset_x, offset_y=offset_y
                             ))
@@ -3026,6 +2961,7 @@ def detect_ruby_lines(
                         if progress_callback:
                             progress_callback(completed, len(staged_specs), display_name + " · skipped")
                         return False
+                    collect_full(page_no, payload)
                     all_lines.extend(_parse_payload(
                         page_no, payload, offset_x=offset_x, offset_y=offset_y
                     ))
@@ -4458,7 +4394,17 @@ def apply_ruby_overlay(
         and not (getattr(block, "metadata", None) or {}).get("consumed")
         and str(getattr(block, "text", "") or "")
     ]
-    target_lineage = [_ruby_overlay_lineage_ids(block) for block in text_targets]
+    # Build local, order-preserving reverse indexes once per transfer. Keep
+    # all duplicate IDs and lineage matches: the existing ambiguity checks
+    # still decide whether a Ruby pair is safe to attach.
+    targets_by_id: dict[str, list[int]] = {}
+    targets_by_lineage: dict[str, list[int]] = {}
+    for index, block in enumerate(text_targets):
+        block_id = str(getattr(block, "id", "") or "")
+        if block_id:
+            targets_by_id.setdefault(block_id, []).append(index)
+        for token in _ruby_overlay_lineage_ids(block):
+            targets_by_lineage.setdefault(token, []).append(index)
     target_columns = [_ruby_overlay_column_ids(block) for block in text_targets]
     assigned: dict[int, list[dict]] = {}
     # Reserve resolved target spans as soon as an annotation is assigned.  This
@@ -4466,9 +4412,11 @@ def apply_ruby_overlay(
     # surviving homograph before the final renderer gets a chance to de-duplicate.
     assigned_used: dict[int, list[tuple[int, int]]] = {}
     assigned_evidence: dict[int, list] = {}
+    assigned_evidence_seen: dict[int, set[str]] = {}
+    assigned_evidence_entries: set[tuple[int, int]] = set()
     assigned_source_ids: dict[int, list[str]] = {}
 
-    for entry in entries:
+    for entry_index, entry in enumerate(entries):
         annotations = _normalise_overlay_annotations(entry)
         report["source_pairs"] += len(annotations)
         source_id = str(entry.get("block_id", "") or "")
@@ -4483,6 +4431,13 @@ def apply_ruby_overlay(
         source_metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
         source_text = str(entry.get("source_text", "") or "")
 
+        # The candidate membership is independent of the annotation. Restore
+        # document order after unioning lineage IDs, exactly as a linear scan.
+        exact_candidates = targets_by_id.get(source_id, ())
+        lineage_candidates = sorted({
+            index for token in source_lineage
+            for index in targets_by_lineage.get(token, ())
+        })
         for annotation in annotations:
             base = str(annotation.get("base", "") or "")
             reading = str(annotation.get("reading", "") or "")
@@ -4508,21 +4463,13 @@ def apply_ruby_overlay(
             # keeps the source id on the first child even when the Ruby-bearing
             # text moved to a later child; blindly accepting the id would strand
             # the annotation on the wrong block and prevent safe context fallback.
-            exact = [
-                i for i, block in enumerate(text_targets)
-                if source_id
-                and str(getattr(block, "id", "") or "") == source_id
-                and _can_render(i)
-            ]
+            exact = [i for i in exact_candidates if _can_render(i)]
             chosen = None
             method = ""
             if len(exact) == 1:
                 chosen, method = exact[0], "exact_id"
             else:
-                lineage = [
-                    i for i, ids in enumerate(target_lineage)
-                    if source_lineage and source_lineage.intersection(ids) and _can_render(i)
-                ]
+                lineage = [i for i in lineage_candidates if _can_render(i)]
                 if len(lineage) == 1:
                     chosen, method = lineage[0], "lineage"
                 else:
@@ -4580,8 +4527,18 @@ def apply_ruby_overlay(
             if source_id:
                 assigned_source_ids.setdefault(chosen, []).append(source_id)
             evidence = source_metadata.get("ruby_alignment_evidence")
-            if isinstance(evidence, list):
-                assigned_evidence.setdefault(chosen, []).extend(copy.deepcopy(evidence))
+            # Evidence belongs to the source block, not each Ruby pair. Copy
+            # it only once per source/target and deduplicate older inflated lists.
+            evidence_key = (chosen, entry_index)
+            if isinstance(evidence, list) and evidence_key not in assigned_evidence_entries:
+                assigned_evidence_entries.add(evidence_key)
+                seen_evidence = assigned_evidence_seen.setdefault(chosen, set())
+                target_evidence = assigned_evidence.setdefault(chosen, [])
+                for item in evidence:
+                    key = json.dumps(item, ensure_ascii=False, sort_keys=True, default=str)
+                    if key not in seen_evidence:
+                        seen_evidence.add(key)
+                        target_evidence.append(copy.deepcopy(item))
             report["matched_pairs"] += 1
             report[f"{method}_pairs"] += 1
 
@@ -4671,6 +4628,7 @@ def preserve_ruby_in_documents(
     roi_neighbor_columns: int = 1,
     roi_max_columns: int = 10,
     allow_download: bool | None = None,
+    body_evidence: bool = False,
 ) -> RubyPreservationReport:
     docs = [doc for doc in documents if doc is not None]
     if not docs:
@@ -4681,6 +4639,15 @@ def preserve_ruby_in_documents(
     # cannot make Ruby ROI discovery disappear. Model documents remain pure
     # evidence and only fused output gains Ruby metadata.
     source_doc = docs[0]
+    # Clear stale evidence on every new pass, including ROI-only retries.
+    for doc in docs:
+        doc.metadata.__dict__.pop("findtext_full_page_evidence", None)
+    evidence = {}
+    def collect_body(page_no, path, payload):
+        if isinstance(payload.get("line"), list) and isinstance(payload.get("box"), list):
+            evidence[str(page_no)] = {"source_sha256": file_sha256(path), "payload": payload}
+    if body_evidence:
+        scan_mode = "full_page"
     geometry_docs = docs if len(docs) == 1 else docs[:-1]
     merged_candidate_payloads = _merge_ruby_candidate_payloads(geometry_docs)
     target_docs = [docs[-1]]
@@ -4707,7 +4674,11 @@ def preserve_ruby_in_documents(
             roi_max_columns=roi_max_columns,
             diagnostics=diagnostics,
             allow_download=allow_download,
+            **({"full_payload_callback": collect_body} if body_evidence else {}),
         )
+        if body_evidence:
+            source_doc.metadata.__dict__["findtext_full_page_evidence"] = {"schema": 1, "pages": evidence}
+            _emit(log_callback, f"findtextCenterNet 独立正文证据：{len(evidence)} 页，Ruby 与正文共用一次整页推理；不参与本地自动投票。")
         reports = [apply_ruby_lines(doc, lines) for doc in target_docs]
         prose_mutations = _restore_and_check_prose_guard(prose_guard)
         if prose_mutations:
@@ -4771,6 +4742,8 @@ def preserve_ruby_in_documents(
         _clear_ruby_candidate_geometry(docs)
         raise
     except Exception as exc:
+        if body_evidence:
+            source_doc.metadata.__dict__["findtext_full_page_evidence"] = {"schema": 1, "pages": evidence, "error": str(exc)}
         prose_mutations = _restore_and_check_prose_guard(prose_guard)
         for doc in geometry_docs:
             # Ordinary OCR evidence is never allowed to retain Ruby result metadata.

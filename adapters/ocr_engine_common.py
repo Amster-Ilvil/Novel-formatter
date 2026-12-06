@@ -314,6 +314,8 @@ def run_ocr_engine(
     merge_horizontal_fragments: bool = True,
     performance_callback=None,
     worker_timing_name: str = "recognition",
+    retain_native_page_evidence: bool = False,
+    preserve_recognized_pages: bool = False,
 ) -> UnifiedDocument:
     """通用引擎流程；参数语义与 apple_vision_adapter.run() 一致。"""
     ocr_mode = normalize_ocr_mode(ocr_mode)
@@ -505,6 +507,12 @@ def run_ocr_engine(
         )
     )
 
+    # Save worker results before filtering, layout normalization or page classification.
+    native_page_items = None
+    if retain_native_page_evidence:
+        import copy
+        native_page_items = {str(i): copy.deepcopy(items) for i, items in enumerate(raw_items_per_page, 1) if items}
+
     # The Simplified-Chinese profile owns a separate whole-page horizontal
     # layout stage.  Japanese mode returns the original list byte-for-byte.
     raw_items_per_page = [
@@ -534,7 +542,8 @@ def run_ocr_engine(
     filtered_items_per_page = [
         [
             it for it in items
-            if (not filter_running_headers or it["text"].strip() not in running_headers)
+            if (bool(it.get("preserve_ocr_item")) or not filter_running_headers
+                or it["text"].strip() not in running_headers)
             and (
                 bool(it.get("preserve_ocr_item"))
                 or not is_spurious_ocr_item(it.get("text", ""), ocr_mode)
@@ -593,6 +602,10 @@ def run_ocr_engine(
     doc = UnifiedDocument()
     doc.metadata = Metadata(source_engine=source_engine, language=profile.language)
     apply_profile_metadata(doc, ocr_mode)
+    if native_page_items is not None:
+        doc.metadata.__dict__["native_page_items"] = native_page_items
+        doc.metadata.__dict__["native_page_input_scope"] = "selected_original_region" if crop_rect is not None else "original_page"
+        doc.metadata.__dict__["native_page_worker_count"] = processed
 
     # Persist page-level Ruby *geometry* while column detection results are still
     # available.  This is intentionally independent of recognized text: it lets
@@ -663,7 +676,10 @@ def run_ocr_engine(
         # Once a user has fixed the body region and the column detector found
         # physical text columns, auto-classification must not turn a short final
         # page into an illustration/colophon and discard all recognized text.
-        if force_text_pages and page_no in column_audit_seed:
+        if (force_text_pages and page_no in column_audit_seed) or (
+            preserve_recognized_pages and filtered_items_per_page[i]
+            and page_no in ocr_inputs_by_page
+        ):
             ptype = BlockType.PARAGRAPH
             conf = 1.0
 
@@ -723,6 +739,13 @@ def run_ocr_engine(
                 key: item[key]
                 for key in (
                     "layout_group", "layout_order", "layout_text", "recognizer", "label",
+                    "screenai_native", "screenai_processed_size", "screenai_input_size", "screenai_version",
+                    "screenai_ruby_geometry_evidence",
+                    "screenai_native_page_order", "screenai_detached_ruby_evidence",
+                    "screenai_runtime_input_status", "screenai_runtime_order_version",
+                    "screenai_runtime_line_id", "screenai_runtime_break_before",
+                    "screenai_runtime_column_index", "screenai_runtime_page_audit",
+                    "screenai_replay_input_sha256", "screenai_replay_pb_sha256",
                     "horizontal_fragment_count", "horizontal_source_indices",
                     "column_id", "column_index", "column_expected_count",
                     "column_left", "column_top", "column_right", "column_bottom",

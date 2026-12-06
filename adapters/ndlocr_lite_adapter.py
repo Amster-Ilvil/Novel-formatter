@@ -26,26 +26,28 @@ import sys
 import importlib.metadata as importlib_metadata
 from pathlib import Path
 from utils.safe_archive import safe_extract_zip
-from utils.apple_silicon_runtime import is_m6, profile, recommended_cpu_threads
+from utils.apple_silicon_runtime import recommended_cpu_threads
 
 from adapters.ocr_engine_common import iter_worker_jsonl, run_ocr_engine
-from adapters.runtime_env import ensure_venv, persistent_runtime_root
+from adapters.runtime_env import ensure_venv
 
 ROOT = Path(__file__).parent.parent
 RUNTIME_ROOT = ROOT / ".ocr-runtimes"
-SOURCE_DIR = RUNTIME_ROOT / "ndlocr-lite"
+NDL_RUNTIME_ROOT = RUNTIME_ROOT / "ndlocr-lite"
+SOURCE_DIR = NDL_RUNTIME_ROOT
+MODEL_DIR = SOURCE_DIR / "src" / "model"
 VENV_DIR = ROOT / ".venv-ndlocr-lite"
 WORKER_SCRIPT = Path(__file__).parent / "ndlocr_lite_worker.py"
 REPO_URL = "https://github.com/ndl-lab/ndlocr-lite.git"
 LATEST_RELEASE_API = "https://api.github.com/repos/ndl-lab/ndlocr-lite/releases/latest"
 # Offline fallback only. Online first installation resolves releases/latest.
-FALLBACK_REF = "1.3.1"
+FALLBACK_REF = "2.0.0"
 REF_MARKER = ".novel-formatter-ndlocr-ref"
 MODEL_MIN_BYTES = 1_000_000
 USER_AGENT = "Novel-Formatter-NDLOCR-Installer/1.1"
 
 
-def _ndlocr_worker_env(engine_options: dict | None = None) -> dict[str, str]:
+def _ndlocr_worker_env(engine_options: dict | None = None, *, source_dir: Path | None = None) -> dict[str, str]:
     env = os.environ.copy()
     options = dict(engine_options or {})
     threads = str(recommended_cpu_threads())
@@ -64,18 +66,24 @@ def _ndlocr_worker_env(engine_options: dict | None = None) -> dict[str, str]:
     else:
         env["NOVEL_FORMATTER_NDLOCR_TCY"] = "0"
 
-    # NDLOCR is ONNX Runtime, not a PyTorch/MPS model.  On Apple Silicon use a
-    # conservative hybrid by default: page detector may use CoreML/ANE while
-    # PARSeq recognizers stay on CPU so character logits retain the stable path.
+    # NDLOCR is ONNX Runtime, not a PyTorch/MPS model.  The v2.0.0 DEIM graph
+    # currently fails CoreML's dynamic MLProgram compilation on this Mac and
+    # falls back to CPU, so CPU is the stable default.  A provider override can
+    # still opt into a later compatible CoreML build.
     requested_provider = str(
         options.get("execution_provider")
         or options.get("provider")
         or env.get("NOVEL_FORMATTER_NDLOCR_PROVIDER")
-        or ("auto" if profile().available else "cpu")
+        or "cpu"
     ).strip().lower()
     env["NOVEL_FORMATTER_NDLOCR_PROVIDER"] = requested_provider
-    cache_dir = persistent_runtime_root() / "ndlocr-lite" / "coreml-cache"
+    env["NOVEL_FORMATTER_CLOUD_NDL_MODEL_DIR"] = str(_model_directory(source_dir or SOURCE_DIR, runtime=True))
+    cache_dir = NDL_RUNTIME_ROOT / "coreml-cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
+    worker_tmp = NDL_RUNTIME_ROOT / "tmp"
+    worker_tmp.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "darwin":
+        env["TMPDIR"] = str(worker_tmp)
     env.setdefault("NOVEL_FORMATTER_NDLOCR_COREML_CACHE", str(cache_dir))
     env.setdefault("NOVEL_FORMATTER_NDLOCR_COREML_UNITS", "CPUAndNeuralEngine")
     return env
@@ -91,11 +99,33 @@ def _is_real_model(path: Path) -> bool:
         return False
 
 
-def _models_ready(source_dir: Path | None = None) -> bool:
-    source_dir = source_dir or SOURCE_DIR
-    model_dir = source_dir / "src" / "model"
-    models = list(model_dir.glob("*.onnx"))
-    return len(models) >= 4 and all(_is_real_model(path) for path in models)
+def _model_directory(source_dir: Path, *, runtime: bool = False) -> Path:
+    """Resolve weights from the actual selected source, never a stale import path.
+
+    An explicit separate weight directory is honored only for inference/probes,
+    not for downloading or validating staged installations.
+    """
+    if runtime:
+        override = os.environ.get("NOVEL_FORMATTER_CLOUD_NDL_MODEL_DIR", "").strip()
+        if override:
+            return Path(override).expanduser().resolve()
+    return source_dir / "src" / "model"
+
+
+def _models_ready(source_dir: Path | None = None, *, runtime: bool = False) -> bool:
+    from adapters.ndlocr_lite_worker import _pick_model
+    model_dir = _model_directory(source_dir or SOURCE_DIR, runtime=runtime)
+    try:
+        selected = [_pick_model(model_dir, role) for role in ("det", "30", "50", "100")]
+        return len(set(selected)) == 4 and all(_is_real_model(p) for p in selected)
+    except (OSError, ValueError):
+        return False
+
+
+def _runtime_assets_ready(source_dir: Path) -> bool:
+    src = source_dir / "src"
+    return (all((src / f).is_file() for f in ("ocr.py", "config/NDLmoji.yaml", "config/ndl.yaml"))
+            and _models_ready(source_dir, runtime=True))
 
 
 def _ref_candidates(ref: str) -> list[str]:
@@ -165,7 +195,7 @@ def _download_to(url: str, destination: Path, *, timeout: int = 120) -> None:
 
 
 def _discover_model_names(source_dir: Path) -> list[str]:
-    model_dir = source_dir / "src" / "model"
+    model_dir = _model_directory(source_dir)
     names = [path.name for path in model_dir.glob("*.onnx")]
     ocr_py = source_dir / "src" / "ocr.py"
     if ocr_py.exists():
@@ -201,7 +231,7 @@ def _try_git_lfs(source_dir: Path, verbose: bool) -> None:
 def _download_models_direct(source_dir: Path, ref: str, verbose: bool) -> list[str]:
     """Download actual LFS model objects without requiring git-lfs."""
     failures: list[str] = []
-    model_dir = source_dir / "src" / "model"
+    model_dir = _model_directory(source_dir)
     model_dir.mkdir(parents=True, exist_ok=True)
     names = _discover_model_names(source_dir)
     if not names:
@@ -435,6 +465,8 @@ def setup_venv(verbose: bool = True) -> tuple[Path, Path]:
             "本次不会尝试联网下载。"
         )
     explicit_python = os.environ.get("NOVEL_FORMATTER_NDLOCR_PYTHON", "").strip()
+    if local_source is not None and not _runtime_assets_ready(local_source):
+        raise RuntimeError("NDLOCR-Lite 本地源码、配置或四个识别/检测权重不完整；拒绝混用其它目录。")
     if explicit_python:
         candidate = Path(explicit_python).expanduser().resolve()
         if not candidate.is_file():
@@ -526,7 +558,7 @@ class NDLOcrLiteSession:
             text=True,
             encoding="utf-8",
             bufsize=1,
-            env=_ndlocr_worker_env(self.engine_options),
+            env=_ndlocr_worker_env(self.engine_options, source_dir=source),
             **isolated_process_kwargs(),
         )
         process = self.process

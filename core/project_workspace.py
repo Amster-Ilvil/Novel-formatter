@@ -448,6 +448,11 @@ class ProjectWorkspaceManager:
             raise ValueError("只能删除当前工作区 projects 目录中的项目") from exc
         if self._read_project_info(project) is None:
             raise ValueError("目标目录不是有效项目")
+        # Series bank is workspace-owned. Removing a book drops membership,
+        # never the shared dictionary or another book's data.
+        if (self.workspace_root / "glyph_series" / "registry.json").is_file():
+            from core.native_glyph_series import GlyphSeries
+            GlyphSeries(self.workspace_root).leave(project)
         if self.active_project and self.active_project.resolve() == project:
             self.active_project = None
         shutil.rmtree(project)
@@ -758,7 +763,12 @@ class ProjectWorkspaceManager:
             except ValueError:
                 pass
             suffix = source.suffix.lower() or ".png"
-            target = destination_root / f"{index:06d}{suffix}"
+            if bucket == "processed":
+                # Distinct preprocessing runs must not overwrite undo or OCR evidence.
+                digest = _sha256_file(source)
+                target = destination_root / f"{index:06d}_{digest}{suffix}"
+            else:
+                target = destination_root / f"{index:06d}{suffix}"
             if target.exists():
                 try:
                     if os.path.samefile(target, source):
@@ -1182,9 +1192,14 @@ class ProjectWorkspaceManager:
         return str(raw.get("stage") or "ocr"), doc
 
     @staticmethod
-    def _rebind_stage_image_paths(doc: dict, project: Path) -> int:
-        source_dir = project / "source" / "original"
-        if not source_dir.is_dir():
+    def _rebind_stage_image_paths(doc: dict, project: Path, *, require_project_source: bool = False) -> int:
+        try:
+            project = project.resolve()
+            source_dir = project / "source" / "original"
+            source_root = source_dir.resolve()
+            if source_root != source_dir or not source_root.is_dir():
+                return 0
+        except (OSError, RuntimeError, ValueError):
             return 0
         changed = 0
         for group in (doc.get("pages"), doc.get("blocks")):
@@ -1197,10 +1212,27 @@ class ProjectWorkspaceManager:
                 if not isinstance(original, str) or not original:
                     continue
                 # Path separators can differ between the source and target OS.
-                name = original.replace("\\", "/").rsplit("/", 1)[-1]
-                if not name or name in (".", ".."):
+                normalized = original.replace("\\", "/")
+                marker = "/source/original/"
+                path_for_match = "/" + normalized.lstrip("/")
+                if marker in path_for_match:
+                    relative = path_for_match.rsplit(marker, 1)[1]
+                    if not relative or any(part in ("", ".", "..") for part in relative.split("/")):
+                        continue
+                elif require_project_source:
                     continue
-                local_copy = source_dir / name
+                else:
+                    if any(part in (".", "..") for part in normalized.split("/")):
+                        continue
+                    relative = normalized.rsplit("/", 1)[-1]
+                    if not relative:
+                        continue
+                try:
+                    local_copy = (source_dir / relative).resolve()
+                    if not local_copy.is_relative_to(source_root):
+                        continue
+                except (OSError, RuntimeError, ValueError):
+                    continue
                 if local_copy.is_file() and original != str(local_copy):
                     item["image_path"] = str(local_copy)
                     changed += 1
@@ -1276,7 +1308,14 @@ class ProjectWorkspaceManager:
             raise ValueError(f"当前 multi OCR 对象缺失或损坏：{exc}") from exc
         if not isinstance(resolved, dict):
             raise ValueError("当前 multi OCR 对象不是 JSON 对象。")
-        return dict(resolved)
+        # The stored object may come from another computer. Rebind only to
+        # files inside the restored project's source directory, leaving the
+        # immutable content-addressed object and OCR evidence text untouched.
+        snapshot = dict(resolved)
+        for document in list(snapshot.get("documents") or []) + [snapshot.get("ruby_overlay_doc")]:
+            if isinstance(document, dict):
+                self._rebind_stage_image_paths(document, project, require_project_source=True)
+        return snapshot
 
     def save_adjudication_state(self, state: Mapping[str, Any], *, channel: str = "local") -> Path:
         project = self._require_project()
@@ -1363,9 +1402,6 @@ class ProjectWorkspaceManager:
         path = project / ADJUDICATION_EVENT_FILE
         path.parent.mkdir(parents=True, exist_ok=True)
         journal_key = str(path.resolve())
-        if journal_key not in self._checked_adjudication_journals:
-            self._repair_adjudication_journal_tail(path)
-            self._checked_adjudication_journals.add(journal_key)
         payload = dict(event or {})
         payload.setdefault("timestamp", _now_iso())
         payload.setdefault("schema_version", ADJUDICATION_EVENT_SCHEMA_VERSION)
@@ -1374,42 +1410,55 @@ class ProjectWorkspaceManager:
         # review.  Serialize the tiny append/compaction critical sections while
         # leaving the expensive checkpoint compression outside the lock.
         with _adjudication_journal_lock(path):
-            # Open/append/close intentionally flushes the Python and libc buffers
-            # on every decision while avoiding a full-project fsync.
-            with path.open("a", encoding="utf-8", newline="") as fh:
-                fh.write(line)
-                fh.flush()
+            # Tail repair must share the append/compaction lock: another manager
+            # may otherwise truncate or replace the file during repair.
+            if journal_key not in self._checked_adjudication_journals:
+                self._repair_adjudication_journal_tail(path)
+                self._checked_adjudication_journals.add(journal_key)
+            try:
+                # Flush each decision without a full-project fsync.
+                with path.open("a", encoding="utf-8", newline="") as fh:
+                    fh.write(line)
+                    fh.flush()
+            except Exception:
+                # A failed write may leave a partial tail even in this process.
+                self._checked_adjudication_journals.discard(journal_key)
+                raise
         return path
 
     def load_adjudication_events(self) -> list[dict]:
         project = self._require_project()
         path = project / ADJUDICATION_EVENT_FILE
-        if not path.exists():
-            return []
         events: list[dict] = []
-        raw_lines = path.read_text(encoding="utf-8").splitlines()
-        nonempty = [(index, line.strip()) for index, line in enumerate(raw_lines) if line.strip()]
-        final_nonempty_index = nonempty[-1][0] if nonempty else -1
-        for line_index, line in nonempty:
-            try:
-                item = json.loads(line)
-            except json.JSONDecodeError as exc:
-                if line_index == final_nonempty_index:
-                    # Only a final interrupted write is recoverable. Middle
-                    # corruption must never be silently reinterpreted or skipped.
-                    continue
-                raise ValueError(
-                    f"人工裁决 journal 第 {line_index + 1} 行损坏；为避免静默丢裁决已停止恢复。"
-                ) from exc
-            if not isinstance(item, dict):
-                raise ValueError(f"人工裁决 journal 第 {line_index + 1} 行不是 JSON 对象。")
-            version = int(item.get("schema_version") or 0)
-            if version != ADJUDICATION_EVENT_SCHEMA_VERSION:
-                raise ValueError(
-                    f"人工裁决事件 schema={version} 不受当前开发版支持；"
-                    f"当前只接受 {ADJUDICATION_EVENT_SCHEMA_VERSION}。"
-                )
-            events.append(item)
+        # JSONL records are delimited by physical LF bytes, not by Unicode
+        # line separators embedded in a JSON string. Decode each record alone
+        # so a crash halfway through a Japanese character cannot poison the
+        # preceding complete records. Read under the same lock as append.
+        with _adjudication_journal_lock(path):
+            if not path.exists():
+                return []
+            with path.open("rb") as fh:
+                for line_index, raw_line in enumerate(fh, 1):
+                    if not raw_line.strip():
+                        continue
+                    try:
+                        item = json.loads(raw_line.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                        if not raw_line.endswith(b"\n"):
+                            # Only an unterminated final write may be ignored.
+                            break
+                        raise ValueError(
+                            f"人工裁决 journal 第 {line_index} 行损坏；为避免静默丢裁决已停止恢复。"
+                        ) from exc
+                    if not isinstance(item, dict):
+                        raise ValueError(f"人工裁决 journal 第 {line_index} 行不是 JSON 对象。")
+                    version = int(item.get("schema_version") or 0)
+                    if version != ADJUDICATION_EVENT_SCHEMA_VERSION:
+                        raise ValueError(
+                            f"人工裁决事件 schema={version} 不受当前开发版支持；"
+                            f"当前只接受 {ADJUDICATION_EVENT_SCHEMA_VERSION}。"
+                        )
+                    events.append(item)
         return events
 
     def adjudication_event_checkpoint_marker(self) -> dict[str, Any]:

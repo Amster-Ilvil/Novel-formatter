@@ -1067,6 +1067,26 @@ def build_ocr_compare_panel(self):
     # visible OCR-result command bar can disappear in the pixel-perfect view
     # without hiding functionality.
     more_menu.addSeparator()
+    # Independent full-page review: existing V5 package actions are unchanged.
+    from ui.ocr.full_review_exchange import export_standalone_package, export_workspace, resume_workspace, export_next_batch, export_bound_workspace, writeback_workspace, export_compact_batch, resume_compact_batch
+    for title, handler in (
+        ("单独导出出版级AI裁决包", export_standalone_package),
+        ("一键导出出版级AI裁决包＋本地工作区", lambda tab: export_bound_workspace(tab,paired=True)),
+        ("出版级AI裁决包＋定向补救识别（实验）", lambda tab: export_bound_workspace(tab,paired=True,rescue=True)),
+        ("导出全卷原图证据工作区", export_workspace),
+        ("导回裁决并另存续审工作区", resume_workspace),
+        ("导出下一批待审证据（10页）", export_next_batch),
+        ("优先导出高风险待审证据（10页）", lambda tab: export_next_batch(tab,priority=True)),
+        ("锁定融合快照并导出证据", export_bound_workspace),
+        ("锁定融合快照＋风险补救识别（实验）", lambda tab: export_bound_workspace(tab,rescue=True)),
+        ("导出全卷精简 AI 裁决包", export_compact_batch),
+        ("导出全卷精简 AI 裁决包＋重复字形证据（实验）", lambda tab: export_compact_batch(tab,glyph_groups=True)),
+        ("导回精简 AI 裁决并续审", resume_compact_batch),
+        ("写回融合副本并生成未终审 EPUB", writeback_workspace),
+    ):
+        action = more_menu.addAction(title)
+        action.triggered.connect(lambda _checked=False, fn=handler: fn(self))
+    more_menu.addSeparator()
     show_full_action = more_menu.addAction("显示全文")
     show_full_action.setCheckable(False)
     show_full_action.triggered.connect(lambda _checked=False: self._show_default_full())

@@ -473,6 +473,12 @@ def build_fusion_states(
                 else str(getattr(row, "review_classification", "") or "")
             ),
         )
+        if bool(getattr(row, "requires_rejection_review", False)):
+            # Even one distinct placeholder is not a usable final sentence.
+            state.requires_confirmation = True
+            state.selected_index = None
+            state.selection_origin = ""
+            state.local_reocr_recommended = True
         historical_texts = tuple(
             str(value or "") for value in (getattr(row, "historical_ocr_texts", ()) or ())
         )

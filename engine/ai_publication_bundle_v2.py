@@ -3389,6 +3389,7 @@ def export_ai_publication_bundle_v2(
     include_publication_reference: bool = False,
     publication_reference_path: str | Path | None = None,
     package_mode: str = "forensic",
+    _v5_skeleton_only: bool = False,
 ) -> dict:
     """Export a v3 repair package with one frozen text authority.
 
@@ -3402,6 +3403,8 @@ def export_ai_publication_bundle_v2(
     package = roundtrip._json_detached(package)
     package_mode = "forensic" if str(package_mode or "forensic").strip().lower() in {"forensic", "full", "complete"} else "compact"
     compact_mode = package_mode == "compact"
+    if _v5_skeleton_only and (not compact_mode or create_zip or include_publication_reference):
+        raise ValueError("V5 temporary skeleton mode requires compact, unzipped, reference-free export")
     for key in ("publication_reference", "reference_epub", "publication_reference_epub"):
         package.pop(key, None)
     reference_package = roundtrip._json_detached(package)
@@ -3595,6 +3598,24 @@ def export_ai_publication_bundle_v2(
         if preflight["fatal_preflight"]:
             preflight.setdefault("fatal_blockers", []).append("page_column_ledger_has_unmapped_body_columns")
             preflight["recommended_build_strategy"] = "hybrid_rebuild"
+
+        if _v5_skeleton_only:
+            with zipfile.ZipFile(framework_path, "r") as archive:
+                names = archive.namelist()
+                if not names or names[0] != "mimetype" or archive.getinfo("mimetype").compress_type != zipfile.ZIP_STORED or archive.testzip() is not None:
+                    raise repair.AIRepairEpubError("V5 临时出版框架 EPUB 完整性检查失败。")
+                if any(name.startswith(repair.AI_REPAIR_ROOT + "/") or name.startswith(repair.AI_PUBLICATION_ROOT + "/") or name in {repair.MAP_PATH, repair.GUIDE_PATH, repair.TEMPLATE_PATH} or Path(name).name.lower().startswith("source_page_") for name in names):
+                    raise repair.AIRepairEpubError("V5 临时出版框架仍残留工作证据或扫描页。")
+            return {
+                "folder": str(folder), "framework_epub": str(framework_path),
+                "primary_framework_epub": str(framework_path),
+                "editable_count": int(epub_report.get("editable_count", 0) or 0),
+                "chapter_count": len(chapter_manifest),
+                "publication_resource_count": int(assets_manifest.get("publication_resource_count", 0) or 0),
+                "standalone_image_xhtml_count": int(structure_plan.get("standalone_image_xhtml_count", 0) or 0),
+                "framework_structure_authoritative": preflight["framework_structure_authoritative"],
+                "temporary_skeleton_only": True,
+            }
 
         risk_queue = _risk_queue(repair_map)
         risk_queue["global_anomaly_summary"] = copy.deepcopy(global_anomalies.get("summary") or {})

@@ -46,7 +46,7 @@ _PROFILES = {
         paddle_lang="japan",
         compatible_engines=frozenset({
             "apple_vision", "windows_snipping_ocr", "paddle_ocr", "ndlocr_lite",
-            "manga_48px", "hayai_ocr", "gemini_ocr", "paddle_aistudio",
+            "manga_48px", "hayai_ocr", "gemini_ocr", "paddle_aistudio", "screen_ai",
         }),
         allow_column_pipeline=True,
         allow_japanese_handwriting=True,
@@ -63,7 +63,7 @@ _PROFILES = {
         # mixed ISBN/Latin headings without enabling automatic language drift.
         apple_languages=("zh-Hans", "zh-CN", "en-US"),
         paddle_lang="ch",
-        compatible_engines=frozenset({"apple_vision", "windows_snipping_ocr", "paddle_ocr", "paddle_aistudio"}),
+        compatible_engines=frozenset({"apple_vision", "windows_snipping_ocr", "paddle_ocr", "paddle_aistudio", "screen_ai"}),
         allow_column_pipeline=False,
         allow_japanese_handwriting=False,
         preserve_layout_by_default=True,

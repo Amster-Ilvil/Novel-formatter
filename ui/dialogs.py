@@ -152,20 +152,49 @@ class DialogPolishFilter(QObject):
         QEvent.Type.Polish,
     }
 
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._pending: set[int] = set()
+        self._polishing: set[int] = set()
+
+    def _schedule_polish(self, box: QMessageBox) -> None:
+        key = id(box)
+        if key in self._pending:
+            return
+        self._pending.add(key)
+
+        def finish():
+            try:
+                if box.isVisible():
+                    self._safe_polish(box)
+            except RuntimeError:
+                pass
+            finally:
+                self._pending.discard(key)
+
+        QTimer.singleShot(0, finish)
+
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt API)
-        if isinstance(watched, QMessageBox) and event.type() in self._EVENTS:
-            # Some child widgets are created during QMessageBox::showEvent.
-            # Run once now and once after the current event has completed.
-            self.polish(watched)
-            QTimer.singleShot(0, lambda box=watched: self._safe_polish(box))
+        if event.type() in self._EVENTS and isinstance(watched, QMessageBox):
+            # Polish can arrive inside Qt's constructor or our own stylesheet
+            # changes. Only Show needs immediate work; coalesce the late-child
+            # pass across both events, rather than queuing a timer each time.
+            if event.type() == QEvent.Type.Show:
+                self._safe_polish(watched)
+            self._schedule_polish(watched)
         return False
 
     def _safe_polish(self, box: QMessageBox) -> None:
+        key = id(box)
+        if key in self._polishing:
+            return
+        self._polishing.add(key)
         try:
             self.polish(box)
         except RuntimeError:
-            # The C++ dialog may already have been deleted before the queued call.
             return
+        finally:
+            self._polishing.discard(key)
 
     def polish(self, box: QMessageBox) -> None:
         if not isinstance(box, QMessageBox):

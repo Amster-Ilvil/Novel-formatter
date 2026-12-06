@@ -3,9 +3,10 @@ from __future__ import annotations
 import hashlib
 import tempfile
 import threading
+import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCursor, QImage, QImageReader
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QPushButton, QVBoxLayout, QHBoxLayout
 
@@ -84,6 +85,9 @@ class OCRPreviewController:
         """Reset page navigation without deleting any retained temporary files."""
         self = self._tab
         self._preview_items = []
+        self._screenai_preview_epoch = int(getattr(self, '_screenai_preview_epoch', 0)) + 1
+        self._screenai_preview_pending = False
+        self._screenai_preview_last = 0.0
         self._preview_item_index_by_key = {}
         self._preview_index = -1
         self._preview_follow_latest = True
@@ -425,7 +429,25 @@ class OCRPreviewController:
         if should_show:
             self._preview_follow_latest = was_at_latest
             target = len(self._preview_items) - 1 if was_at_latest else existing
-            self._show_preview_page(target)
+            throttle = bool(isinstance(rects, dict) and rects.get('screenai_throttle') and was_at_latest and stage == 'plain')
+            now = time.monotonic()
+            last = float(getattr(self, '_screenai_preview_last', 0.0))
+            if throttle and self._preview_index >= 0 and now - last < 1.0:
+                # Retain every page; coalesce only expensive live pixmap paints.
+                self._update_preview_navigation()
+                if not getattr(self, '_screenai_preview_pending', False):
+                    self._screenai_preview_pending = True
+                    epoch = int(getattr(self, '_screenai_preview_epoch', 0))
+                    def redraw_latest():
+                        if epoch != int(getattr(self, '_screenai_preview_epoch', 0)):return
+                        self._screenai_preview_pending = False
+                        if self._preview_follow_latest and self._preview_items and self._live_preview_is_enabled():
+                            self._screenai_preview_last = time.monotonic()
+                            self._show_preview_page(len(self._preview_items)-1)
+                    QTimer.singleShot(max(1, int((1.0 - (now-last))*1000)), redraw_latest)
+            else:
+                if throttle:self._screenai_preview_last = now
+                self._show_preview_page(target)
         else:
             self._update_preview_navigation()
 

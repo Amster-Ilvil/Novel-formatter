@@ -48,6 +48,7 @@ class ScanPreprocessOptions:
     deskew: bool = True
     split_spread: bool = False
     spread_order: str = "right_to_left"
+    spread_policy: str = "photo"  # photo / screenshot_auto / screenshot_confirmed
     enhancement: str = "soft"  # none / soft / strong / ocr
     preserve_color: bool = True
     crop_margin_percent: float = 0.8
@@ -66,6 +67,7 @@ class ScanPreprocessOptions:
             deskew=bool(self.deskew),
             split_spread=bool(self.split_spread),
             spread_order=order,
+            spread_policy=self.spread_policy if self.spread_policy in {"photo", "screenshot_auto", "screenshot_confirmed"} else "photo",
             enhancement=enhancement,
             preserve_color=bool(self.preserve_color),
             crop_margin_percent=max(0.0, min(5.0, float(self.crop_margin_percent))),
@@ -90,6 +92,9 @@ class ProcessedScanPage:
     part: str = "single"  # single / left / right
     geometry_applied: bool = False
     enhancement_applied: str = "none"
+    source_box: tuple[int, int, int, int] | None = None
+    blank_half: bool = False
+    split_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -622,6 +627,12 @@ def process_scan_image(
 ) -> tuple[list[tuple[str, Image.Image]], dict]:
     """Process an already-open image and return owned RGB images plus metrics."""
     options = options.normalized()
+    if options.split_spread and options.spread_policy.startswith("screenshot_"):
+        from adapters.screenshot_spread import split_screenshot
+        if image.getexif().get(274, 1) != 1:
+            return [("single", image.copy())], {"split":False,"geometry_count":0,"enhanced_count":0}
+        decision, parts = split_screenshot(image, include_blank_half=options.spread_policy=="screenshot_confirmed", order=options.spread_order)
+        return [(part, im) for part, im, _, _ in parts], {"split":decision.split,"geometry_count":0,"enhanced_count":0}
     oriented = ImageOps.exif_transpose(image)
     try:
         source = oriented.convert("RGB")
@@ -715,6 +726,26 @@ def process_scan_page(
         raise FileNotFoundError(str(source))
     out_dir = Path(output_dir).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+    options = options.normalized()
+    if options.split_spread and options.spread_policy.startswith("screenshot_"):
+        from adapters.screenshot_spread import split_screenshot
+        # This explicit mode is strictly crop-only. No deskew, RGB conversion,
+        # enhancement, or resampling, even if an old dialog preference is set.
+        with Image.open(source) as opened:
+            if opened.getexif().get(274, 1) != 1:
+                return [ProcessedScanPage(str(source), str(source), int(source_index), split_reason="orientation_review")]
+            decision, parts = split_screenshot(opened, include_blank_half=options.spread_policy=="screenshot_confirmed", order=options.spread_order)
+            try:
+                if not decision.split:
+                    return [ProcessedScanPage(str(source), str(source), int(source_index), source_box=parts[0][2], split_reason=decision.reason)]
+                result = []
+                for part, image, box, blank in parts:
+                    target=out_dir / _output_name(source, int(source_index), part)
+                    _atomic_save_png(image,target)
+                    result.append(ProcessedScanPage(str(source),str(target),int(source_index),part,source_box=box,blank_half=blank,split_reason=decision.reason))
+                return result
+            finally:
+                for _, image, _, _ in parts: image.close()
     with Image.open(source) as opened:
         generated, metrics = process_scan_image(opened, options)
     pages: list[ProcessedScanPage] = []
@@ -791,7 +822,7 @@ def remap_page_metadata(
     output_suggested: set[int] = set()
     for output_index, page in enumerate(source_pages, start=1):
         source_index = int(page.source_index)
-        output_overrides[output_index] = overrides.get(source_index, "paragraph")
-        if source_index in suggested:
+        output_overrides[output_index] = "blank" if page.blank_half else overrides.get(source_index, "paragraph")
+        if source_index in suggested and not page.blank_half:
             output_suggested.add(output_index)
     return output_overrides, output_suggested

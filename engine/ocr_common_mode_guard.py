@@ -63,14 +63,22 @@ def _script(ch: str) -> str:
     return "other"
 
 
-def _learn_confusions(rows: Sequence[dict]) -> Counter[tuple[str, str]]:
-    pairs: Counter[tuple[str, str]] = Counter()
+def _independent_bodies(rows: Sequence[dict]) -> list[list[str]]:
+    """Normalize each independent observation once per lexical audit."""
+    result: list[list[str]] = []
     for row in rows:
         values: list[str] = []
         for text in _independent_texts(row):
             value = _body(text)
             if value and value not in values:
                 values.append(value)
+        result.append(values)
+    return result
+
+
+def _learn_confusions(bodies: Sequence[Sequence[str]]) -> Counter[tuple[str, str]]:
+    pairs: Counter[tuple[str, str]] = Counter()
+    for values in bodies:
         if len(values) < 2:
             continue
         for ai in range(len(values)):
@@ -189,8 +197,7 @@ def _sequence_omission_reason(consensus: Sequence[str], row_index: int) -> str |
 
 def _ngram_counts(texts: Sequence[str]) -> dict[int, Counter[str]]:
     counts = {n: Counter() for n in (2, 3, 4, 5)}
-    for value in texts:
-        text = _body(value)
+    for text in texts:
         for n, bucket in counts.items():
             for index in range(max(0, len(text) - n + 1)):
                 bucket[text[index:index + n]] += 1
@@ -203,7 +210,12 @@ def _lexical_candidates(
     *,
     limit: int,
 ) -> list[dict]:
-    pair_counts = _learn_confusions(rows)
+    # Without an eligible agreed row, no lexical candidate can be emitted.
+    targets = [(index, _body(text)) for index, text in enumerate(consensus) if text]
+    if not targets:
+        return []
+    bodies = _independent_bodies(rows)
+    pair_counts = _learn_confusions(bodies)
     alternatives: dict[str, set[str]] = {}
     for (left, right), count in pair_counts.items():
         if count < 2:
@@ -211,25 +223,17 @@ def _lexical_candidates(
         alternatives.setdefault(left, set()).add(right)
         alternatives.setdefault(right, set()).add(left)
 
-    corpus: list[str] = []
-    for row in rows:
-        # Use every distinct independently executed observation.  Using only
-        # model-0 would bake one engine's systematic spelling error into the
-        # book-frequency model (notably Han/Katakana proper-name confusions).
-        seen: set[str] = set()
-        for text in _independent_texts(row):
-            key = _body(text)
-            if not key or key in seen:
-                continue
-            seen.add(key)
-            corpus.append(text)
-    ngrams = _ngram_counts(corpus)
+    if not alternatives:
+        return []
+    # Only learn book frequencies if there is a character we can actually
+    # score. Keep every distinct independent body per row, in original order.
+    targets = [(index, text) for index, text in targets if any(ch in alternatives for ch in text)]
+    if not targets:
+        return []
+    ngrams = _ngram_counts([text for values in bodies for text in values])
 
     ranked: list[dict] = []
-    for row_index, raw_text in enumerate(consensus):
-        text = _body(raw_text)
-        if not text:
-            continue
+    for row_index, text in targets:
         best: dict | None = None
         for pos, char in enumerate(text):
             for alt in alternatives.get(char, ()):

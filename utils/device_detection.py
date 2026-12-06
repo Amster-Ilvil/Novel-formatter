@@ -373,19 +373,7 @@ def _apple_silicon_capabilities(cpu_name: str, architecture: str) -> tuple[str, 
 
 def _runtime_python_candidates() -> list[tuple[str, Path]]:
     candidates = [("主程序", Path(sys.executable))]
-    # Hayai moved to the persistent per-user OCR runtime.  Probing the old
-    # project-local .venv made Settings incorrectly report MPS=False even when
-    # the actual Hayai worker used a different, MPS-capable interpreter.
-    try:
-        from adapters.hayai_ocr_adapter import _supernova_effective_python
-        hayai_python, _source = _supernova_effective_python()
-        if hayai_python is not None:
-            candidates.append(("Hayai v2.7 Supernova", hayai_python))
-    except Exception:
-        pass
     for label, folder in (
-        # wins whenever it exists.
-        ("Hayai v2.7 Supernova", ".venv-hayai-supernova"),
         ("48px AR", ".venv-manga-48px"),
         ("findtextCenterNet Ruby", ".venv-findtext-centernet"),
         ("NDLOCR-Lite", ".venv-ndlocr-lite"),

@@ -33,6 +33,18 @@ from utils.atomic_io import atomic_output_path
 from typing import Any, Iterable, Sequence
 
 from engine import ai_repair_epub as repair
+from engine.adjudication_package_common import (
+    _sha256_bytes,
+    _sha256_text,
+    _json_bytes,
+    _safe_name,
+    _item_id,
+    _candidate_model,
+    _candidate_text,
+    _lexical_without_punctuation,
+    _context_window,
+    _write_jsonl,
+)
 from engine.ocr_unicode_standardizer import (
     japanese_ocr_comparison_key,
     normalize_japanese_ocr_text,
@@ -73,42 +85,6 @@ TERM_RE = re.compile(
     re.I,
 )
 SENSITIVE_NUMBER_RE = re.compile(r"[0-9０-９]+(?:[.,．，][0-9０-９]+)?")
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def _sha256_text(text: str) -> str:
-    return _sha256_bytes(str(text or "").encode("utf-8"))
-
-
-def _json_bytes(value: Any, *, pretty: bool = True) -> bytes:
-    if pretty:
-        return json.dumps(value, ensure_ascii=False, indent=2, sort_keys=False).encode("utf-8")
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=False).encode("utf-8")
-
-
-def _safe_name(value: str, default: str = "AI修复包") -> str:
-    return repair._safe_publication_filename(value, default=default)
-
-
-def _item_id(item: dict, index: int = 0) -> str:
-    value = str(item.get("row_id") or item.get("item_id") or "").strip()
-    return value or f"item-{index + 1:06d}"
-
-
-def _candidate_model(candidate: dict, index: int) -> str:
-    return str(
-        candidate.get("model_label")
-        or candidate.get("model")
-        or candidate.get("source_engine")
-        or f"model_{index + 1}"
-    ).strip()
-
-
-def _candidate_text(candidate: dict) -> str:
-    return str(candidate.get("raw_text", candidate.get("text", "")) or "")
 
 
 def _is_placeholder(text: str) -> bool:
@@ -175,14 +151,6 @@ def _risk_flags(texts: Sequence[str]) -> list[str]:
 
 _STRUCTURAL_PUNCTUATION = frozenset("「」『』（）［］【】〈〉《》〔〕｛｝……‥―—–─－・")
 
-def _lexical_without_punctuation(text: str) -> str:
-    import unicodedata
-    value = str(text or "")
-    return "".join(
-        char for char in value
-        if not char.isspace() and unicodedata.category(char)[:1] not in {"P", "S"}
-    )
-
 def _classify_conflict_type(texts: Sequence[str]) -> str:
     usable = [str(value or "") for value in texts if _usable_text(str(value or ""))]
     if len(usable) < 2:
@@ -199,24 +167,6 @@ def _classify_conflict_type(texts: Sequence[str]) -> str:
             return "structural_punctuation_only"
         return "punctuation_or_whitespace_only"
     return "substantive_text"
-
-def _context_window(items: Sequence[dict], index: int, radius: int = 2) -> list[dict]:
-    output: list[dict] = []
-    for cursor in range(max(0, index - radius), min(len(items), index + radius + 1)):
-        if cursor == index:
-            continue
-        item = items[cursor]
-        text = str(item.get("edited_text", item.get("original_fused_text", "")) or "").strip()
-        if not text:
-            continue
-        output.append({
-            "relative": cursor - index,
-            "item_id": _item_id(item, cursor),
-            "page": int(item.get("page", 0) or 0),
-            "text": text[:320],
-        })
-    return output
-
 
 def _candidate_health(items: Sequence[dict]) -> dict[str, dict]:
     """Return book-local calibration using only independently executed OCR.
@@ -371,7 +321,7 @@ def build_disagreement_records(package: dict) -> tuple[list[dict], dict]:
             f"当前 V5 裁决包要求显式 multi_ocr_role_schema={supported}；不兼容旧无角色包。"
         )
     executed_roles = [str(v or "") for v in (package.get("multi_ocr_roles_executed") or [])]
-    allowed_roles = {"column", "page", "sentence", "review1", "review2", "review3"}
+    allowed_roles = {"column", "page", "sentence", "review1", "review2", "review3", "page2", "page3"}
     if len(executed_roles) < 2 or len(set(executed_roles)) != len(executed_roles):
         raise ValueError("当前 V5 裁决包要求至少两个唯一模型角色。")
     if any(role not in allowed_roles for role in executed_roles):
@@ -709,7 +659,7 @@ def build_disagreement_records(package: dict) -> tuple[list[dict], dict]:
                 "independent_unique_raw_count": len(set(raw_values)),
                 "independent_unique_compare_key_count": len(set(key_values)),
                 "has_cross_role_evidence": len({c.get("role") for c in independent_candidates if c.get("role")}) >= 2,
-                "has_page_evidence": any(c.get("role") == "page" and c.get("usable") for c in independent_candidates),
+                "has_page_evidence": any(c.get("role") in {"page", "page2", "page3"} and c.get("usable") for c in independent_candidates),
                 "has_column_evidence": any(c.get("role") == "column" and c.get("usable") for c in independent_candidates),
                 "has_sentence_evidence": any(c.get("role") in {"sentence", "review1", "review2", "review3"} and c.get("usable") for c in independent_candidates),
             },
@@ -863,6 +813,8 @@ def _instructions() -> str:
     return textwrap.dedent(f"""\
     # AI 修复包 V5：多模型分歧裁决
 
+    本包仅用于开放分歧项，不是出版级全卷终审包。共同错识、漏列、冻结行或全页结构问题须另行使用「一键导出出版级AI裁决包＋本地工作区」。禁止宣称未审冻结项已校对。
+
     ## 唯一任务
 
     只处理 `03_conflict_items.jsonl` 中 `model_action_required=true` 的条目。
@@ -870,7 +822,7 @@ def _instructions() -> str:
 
     ## 工作顺序
 
-    1. 阅读 `02_consensus_summary.json`，确认模型健康状态与 `role_evidence`。逐列、整页、全列和分歧复核是不同证据角色；第三主槽虽保留历史 key `sentence`，实际输入粒度为完整物理列，不得把角色差异抹平。
+    1. 阅读 `02_consensus_summary.json`，确认模型健康状态与 `role_evidence`。全列、独立整页和分歧复核是不同证据角色。新版 review1 为第三槽分歧复核，page2/page3 是可选整页；历史 sentence 仍表示全列，不得把角色差异抹平。
     2. `04_all_items_index.jsonl` 中标记为 `local_adjudicated` 的条目已经通过本地裁决并冻结，禁止重新裁决；它们不会出现在 `03_conflict_items.jsonl`。
     3. 先看每条 `evidence_paths` 指向的原始扫描裁片，按物理列从右向左逐字抄录，再用 `candidate_contrasts` 定位差字，核对候选相同的部分。`scan_pages` 是裁片对应的实际原图页。
     4. `seeded_reuse=true` 的候选只是为了保持句结构，**不是独立 OCR 证据，严禁计票**；只使用 `independently_executed=true` 的候选判断。
@@ -1049,38 +1001,67 @@ def set_text(element, value):
     element.text = None
     _append_text(element, value, None)
 
-def set_text_preserving_ruby(element, value):
-    """Replace plain text while retaining existing Ruby markup when bases survive."""
-    rubies=[]
-    for node in list(element.iter()):
-        if local(node.tag).lower()=="ruby":
+def set_text_preserving_ruby(element, value, locked_entries=()):
+    """Map immutable Ruby spans through edits; independently report lost pairs."""
+    from ruby_anchor_core import resolve_annotation_for_text, reanchor_unchanged_base_by_edit_span, migrate_base_by_edit_span
+    fragments=[]; rubies=[]; length=0
+    def append(value):
+        nonlocal length
+        value=value or ""; fragments.append(value); length+=len(value)
+    def walk(node):
+        tag=local(node.tag).lower()
+        if tag=="ruby":
             base=_ruby_base_text(node)
-            if base:
-                rubies.append((copy.deepcopy(node), base))
+            reading="".join("".join(rt.itertext()) for rt in node.iter() if local(rt.tag)=="rt")
+            if base and reading: rubies.append((length,base,reading,copy.deepcopy(node)))
+            append(base)
+        elif tag=="br": append("\n")
+        else:
+            append(node.text)
+            for child in node:
+                walk(child); append(child.tail)
+    walk(element)
+    old="".join(fragments); selected=str(value or "")
     if not rubies:
-        set_text(element, value)
-        return
-    selected=str(value or "")
-    cursor=0
-    placements=[]
-    for ruby_node, base in rubies:
-        pos=selected.find(base, cursor)
-        if pos < 0:
-            set_text(element, selected)
-            return
-        placements.append((pos, pos+len(base), ruby_node))
-        cursor=pos+len(base)
-    for child in list(element):
-        element.remove(child)
-    element.text=None
-    last=None
-    cursor=0
-    for start,end,ruby_node in placements:
-        last=_append_text(element, selected[cursor:start], last)
-        element.append(ruby_node)
-        last=ruby_node
-        cursor=end
-    _append_text(element, selected[cursor:], last)
+        set_text(element, selected)
+        return {"source_pairs":0,"retained_pairs":0,"migrated_pairs":0,"unmatched_pairs":0}
+    placements=[]; used=[]; migrated=0; unmatched=0
+    for offset,base,reading,ruby_node in rubies:
+        # Match immutable side-channel evidence to the exact existing XML span,
+        # not simply to the first occurrence of a homograph in the edited text.
+        candidates=[]
+        for entry in locked_entries:
+            for ann in (entry.get("metadata") or {}).get("ruby_annotations", []):
+                if ann.get("reading")!=reading: continue
+                mapped=resolve_annotation_for_text(old,ann,source_text=str(entry.get("source_text") or ""))
+                if mapped and mapped["position"]==offset and mapped["annotation"].get("base")==base:
+                    if mapped["annotation"] not in candidates: candidates.append(mapped["annotation"])
+        annotation=copy.deepcopy(candidates[0]) if len(candidates)==1 else {}
+        annotation.update({"base":base,"reading":reading,"source_offset":offset,
+            "source_occurrence":old[:offset].count(base),"left_context":old[max(0,offset-18):offset],
+            "right_context":old[offset+len(base):offset+len(base)+18],"anchor_version":4})
+        mapped=reanchor_unchanged_base_by_edit_span(old,selected,annotation,used)
+        if mapped is None and len(candidates)==1:
+            mapped=migrate_base_by_edit_span(old,selected,annotation,used,require_base_evidence=True)
+        if mapped is None:
+            unmatched+=1; continue
+        pos=mapped["position"]; new_base=mapped["annotation"]["base"]
+        if new_base!=base:
+            migrated+=1
+            ruby_node=ET.Element("{http://www.w3.org/1999/xhtml}ruby",ruby_node.attrib)
+            ruby_node.text=new_base
+            ET.SubElement(ruby_node,"{http://www.w3.org/1999/xhtml}rp").text="（"
+            ET.SubElement(ruby_node,"{http://www.w3.org/1999/xhtml}rt").text=reading
+            ET.SubElement(ruby_node,"{http://www.w3.org/1999/xhtml}rp").text="）"
+        ruby_node.tail=None
+        placements.append((pos,pos+len(new_base),ruby_node)); used.append((pos,pos+len(new_base)))
+    for child in list(element): element.remove(child)
+    element.text=None; last=None; cursor=0
+    for start,end,ruby_node in sorted(placements,key=lambda item:item[0]):
+        last=_append_text(element,selected[cursor:start],last)
+        element.append(ruby_node); last=ruby_node; cursor=end
+    _append_text(element,selected[cursor:],last)
+    return {"source_pairs":len(rubies),"retained_pairs":len(placements),"migrated_pairs":migrated,"unmatched_pairs":unmatched}
 
 def main():
     ap = argparse.ArgumentParser()
@@ -1101,6 +1082,12 @@ def main():
         for line in fh:
             if line.strip():
                 item = json.loads(line); all_items[item["item_id"]] = item
+    source_path = root / "source" / "full_multi_model_ocr.json"
+    locked_entries = ((load_json(source_path).get("ruby_overlay") or {}).get("blocks") or []) if source_path.is_file() else []
+    locked_by_column = {}
+    for entry in locked_entries:
+        for column_id in entry.get("column_ids") or []:
+            locked_by_column.setdefault(str(column_id), []).append(entry)
     editable = {k for k,v in all_items.items() if v.get("model_action_required")}
     frozen = set(all_items) - editable
     rows = decisions.get("decisions")
@@ -1125,7 +1112,7 @@ def main():
     updates = set(by_id) - set(unresolved)
     skeleton = root / manifest["paths"]["skeleton_epub"]
     output = Path(args.output); output.parent.mkdir(parents=True, exist_ok=True)
-    changed = []; found = set(); entries = []
+    changed = []; found = set(); entries = []; ruby_review = []
     with zipfile.ZipFile(skeleton) as zin:
         for info in zin.infolist():
             if info.filename.startswith(AI_PREFIXES): continue
@@ -1140,7 +1127,13 @@ def main():
                         found.add(item_id)
                         if item_id in updates:
                             selected = str(by_id[item_id]["selected_text"])
-                            set_text_preserving_ruby(elem, selected); changed.append({"item_id":item_id,"text_sha256":text_sha(selected)}); touched = True
+                            locked = []
+                            for cid in all_items[item_id].get("column_ids") or []:
+                                for entry in locked_by_column.get(str(cid), []):
+                                    if entry not in locked: locked.append(entry)
+                            ruby_report = set_text_preserving_ruby(elem, selected, locked)
+                            if ruby_report["source_pairs"]: ruby_review.append({"item_id":item_id, **ruby_report})
+                            changed.append({"item_id":item_id,"text_sha256":text_sha(selected)}); touched = True
                         for key in list(elem.attrib):
                             if local(key) in {"data-item-id","data-row-id","data-block-id","data-delete-intentionally"}:
                                 del elem.attrib[key]; touched = True
@@ -1154,7 +1147,7 @@ def main():
             if info.filename == "mimetype": continue
             zi = copy.copy(info); zi.compress_type = zipfile.ZIP_DEFLATED
             zout.writestr(zi, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
-    audit = {"schema":"novel_formatter.ai_disagreement_apply_audit.v1","package_id":manifest["package_id"],"output":str(output),"decision_count":len(by_id),"changed":changed,"frozen_item_count":len(frozen),"unresolved_count":len(unresolved),"unresolved_item_ids":unresolved}
+    audit = {"schema":"novel_formatter.ai_disagreement_apply_audit.v1","package_id":manifest["package_id"],"output":str(output),"decision_count":len(by_id),"changed":changed,"frozen_item_count":len(frozen),"unresolved_count":len(unresolved),"unresolved_item_ids":unresolved,"ruby_review":ruby_review,"ruby_unmatched_pairs":sum(r["unmatched_pairs"] for r in ruby_review)}
     Path(args.audit).write_text(json.dumps(audit, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(audit, ensure_ascii=False, indent=2))
 if __name__ == "__main__": main()
@@ -1196,13 +1189,6 @@ def main():
     raise SystemExit(0 if not errors else 2)
 if __name__=="__main__": main()
 '''
-
-
-def _write_jsonl(path: Path, rows: Iterable[dict]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="\n") as handle:
-        for row in rows:
-            handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
 def _zip_folder(folder: Path, target: Path) -> None:
@@ -1315,6 +1301,7 @@ def export_ai_disagreement_package_v5(
                     include_publication_reference=False,
                     publication_reference_path=None,
                     package_mode="compact",
+                    _v5_skeleton_only=True,
                 )
                 source_framework = Path(str(structure_report.get("primary_framework_epub") or structure_report.get("framework_epub") or ""))
                 if not source_framework.is_file():
@@ -1349,6 +1336,10 @@ def export_ai_disagreement_package_v5(
             else:
                 record["evidence_paths"] = []
 
+        from engine.glyph_adjudication_evidence import export_glyph_evidence, GUIDE
+        from engine.ai_disagreement_package_v4 import _structure_page_paths
+        glyph_report = export_glyph_evidence(folder, package, records, _structure_page_paths(package))
+
         conflicts = []
         for record in records:
             if not record["model_action_required"]:
@@ -1372,13 +1363,15 @@ def export_ai_disagreement_package_v5(
             "conflict_crop_count": len(crop_paths),
             "conflict_crop_omission_count": len(crop_omissions),
         })
+        if glyph_report is not None:
+            summary["glyph_evidence"] = glyph_report
         source_payload = copy.deepcopy(package)
         source_payload["v5_standardization"] = {
             "raw_candidate_text_preserved": True,
             "canonical_text_exported_separately": True,
             "compare_key_never_written_back": True,
         }
-        (folder / "00_INSTRUCTIONS.md").write_text(_instructions(), encoding="utf-8")
+        (folder / "00_INSTRUCTIONS.md").write_text(_instructions() + (GUIDE if glyph_report is not None else ""), encoding="utf-8")
         (folder / "02_consensus_summary.json").write_bytes(_json_bytes(summary))
         _write_jsonl(folder / "03_conflict_items.jsonl", conflicts)
         _write_jsonl(folder / "04_all_items_index.jsonl", records)
@@ -1390,6 +1383,8 @@ def export_ai_disagreement_package_v5(
         (folder / "evidence" / "omissions.json").parent.mkdir(exist_ok=True)
         (folder / "evidence" / "omissions.json").write_bytes(_json_bytes(crop_omissions))
         (folder / "tools" / "apply_decisions.py").write_text(_standalone_apply_tool(), encoding="utf-8")
+        # Package the exact same dependency-free anchor implementation as GUI.
+        shutil.copy2(Path(__file__).with_name("ruby_anchor_core.py"), folder / "tools" / "ruby_anchor_core.py")
         (folder / "tools" / "validate_epub.py").write_text(_standalone_validate_tool(), encoding="utf-8")
         for script in (folder / "tools").glob("*.py"):
             script.chmod(script.stat().st_mode | stat.S_IXUSR)
@@ -1445,6 +1440,9 @@ def export_ai_disagreement_package_v5(
             "skeleton": skeleton_report,
             "publication_reference_included": False,
         }
+        if glyph_report is not None:
+            manifest["paths"]["glyph_evidence"] = glyph_report["path"]
+            manifest["counts"]["glyph_evidence_entries"] = glyph_report["entry_count"]
         if include_publication_reference:
             reference = Path(publication_reference_path or "").expanduser()
             if not reference.is_file() or reference.suffix.lower() != ".epub":

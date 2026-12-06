@@ -50,6 +50,7 @@ from adapters.ocr_recognition_bridge import (
 from adapters.image_preprocess import build_fallback_variant, build_fallback_variants, close_variants
 from adapters.column_image_cleanup import cleanup_column_image, normalise_ruby_strength
 from adapters.segmentation import detect_vertical_ruby_candidates
+from adapters.ruby_edge_geometry import compact_ruby_runs
 from engine.column_sentence_reflow import (
     has_sentence_terminal,
     is_provisional_quote_terminal,
@@ -58,6 +59,7 @@ from engine.column_sentence_reflow import (
     starts_post_quote_continuation,
 )
 from core.ocr_segment_cache import OcrSegmentCache
+from core.model_native_column_input import NATIVE_PROFILES, native_column_canvas
 from core.ocr_engine_profiles import (
     get_ocr_engine_profile, get_ocr_transport_profile, transport_profile_id,
 )
@@ -91,8 +93,8 @@ def _recognizer_viewport_mode(recognition_engine: str) -> str:
     mode = get_ocr_engine_profile(recognition_engine).viewport_mode
     return "compact" if mode in {"compact", "line", "short_block"} else "context"
 
-COLUMN_DETECTOR_VERSION = "component-geometry-v25-complete-body-envelope"
-CANONICAL_COLUMN_TRANSPORT_VERSION = "shared-geometry-model-transport-v2-ruby-edge-speck"
+COLUMN_DETECTOR_VERSION = "component-geometry-v32-isolated-baseline-recovery"
+CANONICAL_COLUMN_TRANSPORT_VERSION = "shared-geometry-model-transport-v3-guarded-ink-span"
 CANONICAL_SENTENCE_TRANSPORT_VERSION = "canonical-multicolumn-sentence-v53-role2"
 LEGACY_PROJECTION_DETECTOR_VERSION = "review-only-projection-v5-periodic-grid"
 
@@ -2449,6 +2451,48 @@ def _cluster_component_columns(
         candidate_slots.update({min_slot - 1, min_slot - 2, max_slot + 1, max_slot + 2})
         recovered: list[dict] = []
         half_window = max(3.0, min(pitch * 0.34, typical_width * 0.90))
+        # Preserve the historical interior and two edge candidates. Beyond
+        # those, extend only across consecutive grid slots with independent
+        # body-scale ink. A blank/ambiguous slot terminates that edge; a remote
+        # folio, dust or a Ruby fragment must not establish a new body column.
+        body_top = min(int(c["top"]) for c in strong)
+        body_bottom = max(int(c["bottom"]) for c in strong)
+        by_slot: dict[int, list[_InkComponent]] = {}
+        for component in usable:
+            slot = round((component.center_x - float(phase)) / pitch)
+            expected = float(phase) + slot * pitch
+            if abs(component.center_x - expected) <= half_window:
+                by_slot.setdefault(slot, []).append(component)
+
+        def supports_edge(slot: int) -> bool:
+            expected = float(phase) + slot * pitch
+            if not 1 <= expected <= page_width - 1:
+                return False
+            nearby = by_slot.get(slot, [])
+            if not nearby:
+                return False
+            # A real short column needs substantial body-sized ink and
+            # additional vertically separated ink (including punctuation).
+            # Require all its evidence to be inside the established body band.
+            if any(c.top < body_top - typical_height or c.bottom > body_bottom + typical_height for c in nearby):
+                return False
+            large = [c for c in nearby if
+                     c.height >= typical_height * .72
+                     and c.width >= typical_width * .45
+                     and c.area >= max(8., typical_area * .35)]
+            return bool(large and any(
+                abs(c.center_y - a.center_y) >= typical_height * .65
+                and c.area >= max(3., typical_area * .08)
+                for a in large for c in nearby if c is not a
+            ))
+
+        for edge, step in ((min_slot, -1), (max_slot, 1)):
+            # The extension is evidence-bounded, not a fixed number of slots.
+            # Require a contiguous supported run from the existing body grid.
+            slot = edge + step
+            while supports_edge(slot):
+                candidate_slots.add(slot)
+                slot += step
         for slot in sorted(candidate_slots):
             expected = float(phase) + slot * pitch
             if expected < 1 or expected > page_width - 1:
@@ -3884,7 +3928,89 @@ def column_detector_version(mode: str | None = None) -> str:
     )
 
 
-def detect_vertical_columns(
+def _contrast_sparse_geometry(image_or_path, original, options):
+    """Conservative sparse-page retry, with original dark-ink coverage guard.
+
+    Scale-free density, relative paper contrast and column width are inferred
+    from this page, not another book. No candidate is silently discarded when
+    the retry is ambiguous. Restrict the retry to an explicit body rectangle.
+    """
+    import numpy as np
+    from statistics import median
+    owns = not isinstance(image_or_path, Image.Image)
+    source = Image.open(image_or_path) if owns else image_or_path
+    try:
+        gray = np.array(source.convert("L"), dtype=np.uint8)
+        bounds = _normalized_body_bounds(source, options["fixed_region_rect"])
+        if bounds is None:
+            return None
+        l,t,r,b = bounds
+        body = gray[t:b,l:r]
+        paper = float(np.percentile(body, 80))
+        threshold = paper - 45
+        if threshold < 50:
+            return None
+        strong = body < threshold
+        density = float(strong.mean())
+        if not 0.00025 <= density <= .008:
+            return None
+        # Geometry retry does not modify OCR input. Preserve all pixels outside
+        # the dark ink for recognition via the original source image.
+        clean = np.full_like(gray, 255)
+        clean[t:b,l:r] = np.where(strong, body, 255)
+        with Image.fromarray(clean) as cleaned:
+            try:
+                retry = _detect_vertical_columns_components(cleaned, **options)
+            except RuntimeError:
+                return None
+        if not retry or len(retry) > 8 or sum(c.estimated_chars for c in retry) < 4:
+            return None
+        def coverage(cols):
+            covered = np.zeros(r-l, dtype=bool)
+            for c in cols:
+                covered[max(0,c.left-l):min(r-l,c.right-l)] = True
+            return float(strong[:,covered].sum()) / max(1,int(strong.sum()))
+        new_cover = coverage(retry)
+        if new_cover < .94:
+            return None
+        old_cover = coverage(original)
+        if original:
+            old_width = median(c.width for c in original)
+            new_width = median(c.width for c in retry)
+            # Do not replace a healthy short column simply because it is sparse.
+            if not (len(original) > 2*len(retry) and old_width < .55*new_width
+                    and new_cover > old_cover + .20):
+                return None
+        # For recovered sparse columns a full-height body slot can transport
+        # metres of blank paper texture into sequence recognizers. Tighten
+        # only around detector-certified spans, with a glyph-relative margin.
+        # Reject the tighter slot if any substantive dark component is outside.
+        import cv2
+        tightened = []
+        for c in retry:
+            if not c.content_spans or c.supplemental_boxes:
+                tightened.append(c)
+                continue
+            pad = max(8, round(c.width * .65))
+            top = max(c.top, min(a for a, _ in c.content_spans) - pad)
+            bottom = min(c.bottom, max(z for _, z in c.content_spans) + pad)
+            if bottom <= top or bottom-top > .85*(c.bottom-c.top):
+                tightened.append(c)
+                continue
+            outside = (gray[c.top:c.bottom,c.left:c.right] < threshold).astype('uint8')
+            outside[top-c.top:bottom-c.top] = 0
+            _,_,stats,_ = cv2.connectedComponentsWithStats(outside,8)
+            if any(int(v) >= 3 for v in stats[1:,4]) or int(outside.sum()) > .005*int(strong.sum()):
+                tightened.append(c)
+                continue
+            tightened.append(replace(c,top=top,bottom=bottom,full_height_slot=False))
+        return tightened
+    finally:
+        if owns:
+            source.close()
+
+
+def _detect_vertical_columns_primary(
     image_or_path: Image.Image | str | os.PathLike[str],
     *,
     sensitivity: int = 55,
@@ -3912,16 +4038,201 @@ def detect_vertical_columns(
             fixed_region_rect=fixed_region_rect,
             fixed_region_already_masked=fixed_region_already_masked,
         )
-    return _detect_vertical_columns_components(
-        image_or_path,
-        sensitivity=sensitivity,
-        padding_percent=padding_percent,
-        max_columns=max_columns,
-        fixed_region_rect=fixed_region_rect,
-        fixed_region_already_masked=fixed_region_already_masked,
-        capture_ruby_candidates=bool(capture_ruby_candidates),
-        assume_single_column=bool(assume_single_column),
-    )
+    # Keep the existing detector as the primary path. Only a sparse/failed
+    # page may use a contrast-cleaned *geometry* image; the recognizer still
+    # receives native pixels from the unmodified original body rectangle.
+    options = dict(sensitivity=sensitivity, padding_percent=padding_percent,
+                   max_columns=max_columns, fixed_region_rect=fixed_region_rect,
+                   fixed_region_already_masked=fixed_region_already_masked,
+                   capture_ruby_candidates=bool(capture_ruby_candidates),
+                   assume_single_column=bool(assume_single_column))
+    failure = None
+    try:
+        columns = _detect_vertical_columns_components(image_or_path, **options)
+    except RuntimeError as exc:
+        if "候选竖列" not in str(exc):
+            raise
+        failure = exc
+        columns = []
+    if fixed_region_rect and not assume_single_column:
+        retry = _contrast_sparse_geometry(image_or_path, columns, options)
+        if retry is not None:
+            return retry
+    if failure is not None:
+        raise failure
+    # V38: a sparse final single page may contain only a running header and
+    # one long body column. The header can dominate the automatic component
+    # size estimate. Retry below the detected header, only if no body column
+    # was found and the retry supplies one substantial vertical column.
+    if (not fixed_region_rect and not fixed_region_already_masked
+            and not assume_single_column and 1 <= len(columns) <= 5
+            and all(c.estimated_chars <= 3 for c in columns)):
+        if isinstance(image_or_path, Image.Image):
+            width, height = image_or_path.size
+        else:
+            with Image.open(image_or_path) as probe:
+                width, height = probe.size
+        if width <= 1.10 * height and max(c.bottom for c in columns) <= .055 * height:
+            body_top = (max(c.bottom for c in columns) + 8) / height
+            retry = _detect_vertical_columns_components(
+                image_or_path, max_columns=max_columns,
+                fixed_region_rect=(0, body_top, 1, 1),
+                capture_ruby_candidates=bool(capture_ruby_candidates),
+            )
+            if (len(retry) == 1 and retry[0].estimated_chars >= 8
+                    and retry[0].height >= .18 * height
+                    and retry[0].width <= .08 * width):
+                recovered = retry[0]
+                if recovered.content_spans:
+                    # Avoid a full-height crop with hundreds of blank pixels.
+                    # Keep the complete ink envelope plus glyph-relative padding.
+                    pad = max(8, round(recovered.width * .35))
+                    top = max(recovered.top, min(a for a, _ in recovered.content_spans) - pad)
+                    bottom = min(recovered.bottom, max(b for _, b in recovered.content_spans) + pad)
+                    if bottom - top >= .18 * height:
+                        recovered = replace(recovered, top=top, bottom=bottom, full_height_slot=False)
+                return [recovered]
+    return columns
+
+def _recover_isolated_horizontal_glyph_pair(gray, columns):
+    """Recover a clipped same-baseline glyph beside an isolated short slot.
+
+    Geometry only. No assumption that glyphs are digits; OCR still determines
+    the text. Never enlarge ordinary columns or absorb any known Ruby.
+    """
+    import numpy as np
+    if len(columns) < 4:
+        return columns
+    ink = np.asarray(gray) < 128
+    h, w = ink.shape
+    normal = [c.width for c in columns if c.height >= 4 * c.width]
+    if len(normal) < 3:
+        return columns
+    scale = float(np.median(normal))
+    out = list(columns)
+    for i, c in enumerate(columns):
+        if (c.estimated_chars != 1 or c.full_height_slot or len(c.content_spans) != 1
+                or c.width > .70 * scale or c.hard_right-c.hard_left < 2.5*scale
+                or c.ruby_guard_boxes or c.ruby_candidate_boxes or c.excluded_boxes
+                or c.supplemental_boxes):
+            continue
+        y0, y1 = c.content_spans[0]
+        gh = y1-y0
+        if not .50*scale <= gh <= 1.25*scale:
+            continue
+        # Require spatial isolation from any other physical column at this height.
+        if any(j != i and max(0, max(q.left-c.right,c.left-q.right)) < 1.6*scale
+               and q.top < y1 and q.bottom > y0 for j,q in enumerate(columns)):
+            continue
+        pad = max(1, round(gh*.12)); t=max(0,y0-pad); b=min(h,y1+pad)
+        l=max(0,c.hard_left,c.left-round(.85*scale)); r=min(w,c.hard_right,c.right+round(.85*scale))
+        orig=int(ink[t:b,c.left:c.right].sum())
+        if orig < 12:continue
+        candidates=[]
+        for x0,x1 in ((l,c.left),(c.right,r)):
+            if x1<=x0:continue
+            run=np.flatnonzero(ink[t:b,x0:x1].any(axis=0))
+            if not len(run):continue
+            # Separate components must not touch the existing tight box.
+            left=x0+int(run[0]);right=x0+int(run[-1])+1
+            gap=max(left-c.right,c.left-right)
+            if not 2<=gap<=.55*scale or not .20*scale<=right-left<=.85*scale:continue
+            yy=np.flatnonzero(ink[t:b,left:right].any(axis=1))
+            top=t+int(yy[0]);bottom=t+int(yy[-1])+1
+            overlap=max(0,min(bottom,y1)-max(top,y0))
+            area=int(ink[t:b,left:right].sum())
+            if not (.70*gh<=bottom-top<=1.22*gh and overlap>=.80*min(gh,bottom-top)
+                    and .40*orig<=area<=2.5*orig and max(c.right,right)-min(c.left,left)<=1.45*scale):continue
+            # A glyph must be complete in this baseline, not cropped from a longer run.
+            above=ink[max(0,t-round(gh*.55)):t,left:right].sum()
+            below=ink[b:min(h,b+round(gh*.55)),left:right].sum()
+            if above or below:continue
+            candidates.append((left,top,right,bottom,area))
+        if len(candidates)!=1:continue
+        x0,t0,x1,b0,area=candidates[0]
+        out[i]=replace(c,left=min(c.left,x0),right=max(c.right,x1),
+                       top=min(c.top,t0),bottom=max(c.bottom,b0),
+                       content_spans=((min(y0,t0),max(y1,b0)),),
+                       estimated_chars=2,ink_score=c.ink_score+area)
+    return out
+
+
+def detect_vertical_columns(
+    image_or_path, *, sensitivity=55, padding_percent=10, max_columns=80,
+    fixed_region_rect=None, fixed_region_already_masked=False,
+    detector_mode="components", capture_ruby_candidates=True,
+    assume_single_column=False,
+):
+    """Production detector: preserve baseline and recover strongly supported missing tracks."""
+    options = dict(sensitivity=sensitivity, padding_percent=padding_percent,
+                   max_columns=max_columns, fixed_region_rect=fixed_region_rect,
+                   fixed_region_already_masked=fixed_region_already_masked,
+                   detector_mode=detector_mode, capture_ruby_candidates=capture_ruby_candidates,
+                   assume_single_column=assume_single_column)
+    failure = None
+    try:
+        columns = _detect_vertical_columns_primary(image_or_path, **options)
+    except RuntimeError as exc:
+        if "候选竖列" not in str(exc):
+            raise
+        columns, failure = [], exc
+    # Manual single-column input, diagnostic legacy mode and narrow mixed
+    # crops retain their established behaviour. Respect fixed ROI exactly.
+    if not assume_single_column and _normalise_column_detector_mode(detector_mode)=="components":
+        try:
+            import numpy as np
+            from core.native_first_pass_recovery import repair
+            owns = not isinstance(image_or_path, Image.Image)
+            source = Image.open(image_or_path) if owns else image_or_path
+            try:
+                gray = np.array(source.convert("L"))
+            finally:
+                if owns: source.close()
+            h,w=gray.shape
+            if fixed_region_rect:
+                bounds=_normalized_body_bounds(Image.fromarray(gray),fixed_region_rect)
+                if bounds is None:raise ValueError("invalid body scope")
+                x,y,r,b=bounds
+                masked=np.full_like(gray,255);masked[y:b,x:r]=gray[y:b,x:r];gray=masked
+            boxes=[(c.left,c.top,c.right,c.bottom) for c in columns]
+            remove,add,reason=repair(gray,boxes,max_columns=max_columns)
+            def intersects(a,b):
+                return max(a[0],b[0])<min(a[2],b[2]) and max(a[1],b[1])<min(a[3],b[3])
+            # Existing Ruby exclusions are evidence, not permission to absorb
+            # smaller marks. Ambiguous recovery stays in the post-OCR queue.
+            forbidden=[q for c in columns for q in (*c.ruby_guard_boxes,*c.ruby_candidate_boxes,*c.excluded_boxes)]
+            removed=set(remove); accepted=[]
+            for q in add:
+                hits={i for i in removed if intersects(q,boxes[i])}
+                collision=any(intersects(q,r) for r in forbidden)
+                collision |= any(intersects(q,r) for i,c in enumerate(columns) if i not in removed for r in _column_source_boxes(c))
+                if collision:
+                    if reason=="sparse_replace":
+                        accepted=[];removed=set();break
+                    removed-=hits
+                    continue
+                accepted.append(q)
+            if accepted and len(columns)-len(removed)+len(accepted)<=max_columns:
+                kept=[]
+                for i,c in enumerate(columns):
+                    if i in removed:continue
+                    left,right=c.hard_left,c.hard_right
+                    for x,y,r,b in accepted:
+                        if r<=c.left:left=max(left,r)
+                        elif x>=c.right:right=min(right,x)
+                    kept.append(replace(c,hard_left=left,hard_right=right) if (left,right)!=(c.hard_left,c.hard_right) else c)
+                for x,y,r,b in accepted:
+                    kept.append(DetectedColumn(left=x,top=y,right=r,bottom=b,
+                        hard_left=x,hard_right=r,ink_score=float((gray[y:b,x:r]<128).sum()),
+                        content_spans=((y,b),),estimated_chars=max(1,round((b-y)/max(1,(r-x)*1.06))),
+                        full_height_slot=True))
+                return _recover_isolated_horizontal_glyph_pair(gray, sorted(kept,key=lambda c:(-(c.left+c.right),c.top)))
+            columns = _recover_isolated_horizontal_glyph_pair(gray, columns)
+        except (ImportError, ValueError, OSError):
+            # Optional rescue must not change established baseline on failure.
+            pass
+    if failure is not None:raise failure
+    return columns
 
 _OCR_PLACEHOLDER_CHARS = frozenset("□■◻◼�")
 
@@ -4604,60 +4915,8 @@ def _column_expansion_ruby_boxes(column: DetectedColumn) -> list[tuple[int, int,
     row_sequence_gap = max(7, round(body_width * 0.35))
     x_support_gap = max(6, round(body_width * 0.30))
 
-    def _ruby_runs(
-        boxes: Sequence[tuple[int, int, int, int]], *, side: str,
-    ) -> list[tuple[int, int, tuple[tuple[int, int, int, int], ...]]]:
-        """Collapse side boxes into compact 3+-row vertical Ruby sequences."""
-        if not boxes:
-            return []
-        # First merge only boxes that occupy the same printed mini-glyph row.
-        rows: list[dict[str, object]] = []
-        for box in sorted(boxes, key=lambda item: (item[1], item[3], item[0])):
-            if rows and box[1] <= int(rows[-1]["bottom"]) + 1:
-                rows[-1]["top"] = min(int(rows[-1]["top"]), box[1])
-                rows[-1]["bottom"] = max(int(rows[-1]["bottom"]), box[3])
-                cast_boxes = rows[-1]["boxes"]
-                assert isinstance(cast_boxes, list)
-                cast_boxes.append(box)
-            else:
-                rows.append({"top": box[1], "bottom": box[3], "boxes": [box]})
-
-        sequences: list[list[dict[str, object]]] = []
-        for row in rows:
-            if (
-                sequences
-                and int(row["top"]) - int(sequences[-1][-1]["bottom"]) <= row_sequence_gap
-            ):
-                sequences[-1].append(row)
-            else:
-                sequences.append([row])
-
-        result: list[tuple[int, int, tuple[tuple[int, int, int, int], ...]]] = []
-        for sequence in sequences:
-            if len(sequence) < 3:
-                continue
-            flat: list[tuple[int, int, int, int]] = []
-            for row in sequence:
-                row_boxes = row["boxes"]
-                assert isinstance(row_boxes, list)
-                flat.extend(row_boxes)
-            top = min(box[1] for box in flat)
-            bottom = max(box[3] for box in flat)
-            if bottom - top < max(18, round(body_width * 0.90)):
-                continue
-            # The run must actually hug this column edge.  This rejects distant
-            # annotations belonging to another physical column.
-            if side == "left":
-                nearest_gap = body_left - max(box[2] for box in flat)
-            else:
-                nearest_gap = min(box[0] for box in flat) - body_right
-            if nearest_gap > max(6, round(body_width * 0.35)):
-                continue
-            result.append((top, bottom, tuple(flat)))
-        return result
-
-    left_runs = _ruby_runs(left_outside, side="left")
-    right_runs = _ruby_runs(right_outside, side="right")
+    left_runs = compact_ruby_runs(left_outside, side="left", body_left=body_left, body_right=body_right, body_width=body_width, row_sequence_gap=row_sequence_gap)
+    right_runs = compact_ruby_runs(right_outside, side="right", body_left=body_left, body_right=body_right, body_width=body_width, row_sequence_gap=row_sequence_gap)
 
     def _horizontal_gap(a, b) -> int:
         if a[2] < b[0]:
@@ -4868,6 +5127,11 @@ def _column_visibility_viewport(
     breathing room around the actual printed column.  No glyph is rescaled.
     ``mode`` is retained only for API compatibility; it does not change pixels.
     """
+    # Native recognizers use the existing double-line mask, then white-only transport.
+    if transport_profile in NATIVE_PROFILES and not preserve_body_pixels:
+        with _masked_column_image(image, column, retry=False, background=(255,255,255),
+                                  preserve_body_pixels=False) as isolated:
+            return native_column_canvas(isolated, transport_profile)
     paper = background or _paper_background(image)
     layer = _masked_column_image(
         image, column, retry=False, background=paper,
@@ -5641,6 +5905,25 @@ def _isolated_column_image(
         region.close()
     return canvas
 
+def _sparse_48px_partial_risk(
+    text: str, column: DetectedColumn, engine: str, *,
+    fixed_region_rect=None, page_column_count: int = 0,
+) -> bool:
+    """A separated, short-page column can decode just its first ink island.
+
+    Do not count such evidence as complete. Keep its raw candidate in the
+    evidence ledger, and send the complete physical column to visual review.
+    Unboxed pages, ordinary dense pages, full-height slots and single-island
+    columns retain the legacy policy.
+    """
+    value = normalize_column_text(text)
+    return bool(fixed_region_rect and 1 <= page_column_count <= 8
+                and engine == "manga_48px" and not column.full_height_slot
+                and len(column.content_spans) > 1 and column.estimated_chars >= 8
+                and value and "□" not in value and "�" not in value
+                and len("".join(value.split())) < .42*column.estimated_chars)
+
+
 def _compact_text_length(text: str) -> int:
     return len("".join(str(text or "").split()))
 
@@ -6225,6 +6508,9 @@ class _RecognizerSession:
                 cancel_check=self.cancel_check,
             )
             self._persistent.__enter__()
+        elif _recognizer_iterator is recognizer_iterator and self.engine == "screen_ai":
+            from adapters.screenai_adapter import ScreenAISession
+            self._persistent = ScreenAISession(cancel_check=self.cancel_check, verbose=self.verbose).__enter__()
         elif _recognizer_iterator is recognizer_iterator and self.engine == "ndlocr_lite":
             from adapters.ndlocr_lite_adapter import NDLOcrLiteSession
             from adapters.opt_in_ndlocr_session_cache import (
@@ -6493,6 +6779,8 @@ def _tighten_ink_framing(image: Image.Image, reference_width: int, transport_pro
     Detect the actual visible ink envelope, then keep a modest native-pixel
     margin on all four sides.  No glyph is scaled, sharpened, rotated or moved.
     """
+    if transport_profile in NATIVE_PROFILES:
+        return native_column_canvas(image, transport_profile)
     rgb = image.convert("RGB")
     background = _paper_background(rgb)
     paper = Image.new("RGB", rgb.size, background)
@@ -6616,7 +6904,49 @@ def _should_assume_single_column_source(
         if bounds is not None:
             width = max(1, int(bounds[2] - bounds[0]))
             height = max(1, int(bounds[3] - bounds[1]))
-    return bool(height >= 360 and width / max(1.0, float(height)) <= 0.20)
+    if not (height >= 360 and width / max(1.0, float(height)) <= 0.20):
+        return False
+    # A narrow mixed-page side may contain two full body columns. Do not
+    # collapse their independent tracks merely because of the aspect ratio.
+    from core.mixed_page_suggest import independent_body_strips
+    if fixed_region_rect and bounds is not None:
+        with image.crop(bounds) as roi:
+            return not bool(independent_body_strips(roi))
+    return not bool(independent_body_strips(image))
+
+
+def _tight_body_slot_for_transport(image: Image.Image, column: DetectedColumn) -> DetectedColumn:
+    """Separate an immutable body slot from the model's ink viewport.
+
+    A fixed user rectangle is an inclusion boundary, not a request to send the
+    entire page height to each sequence model. Only crop blank vertical margins
+    when the original detector spans and independent contrast evidence agree.
+    Full-height opt-in and pixel-preserving modes bypass this helper.
+    """
+    if not column.full_height_slot or not column.content_spans or column.supplemental_boxes:
+        return column
+    import cv2
+    import numpy as np
+    pad = max(8, round(column.width*.65))
+    top = max(column.top, min(a for a,_ in column.content_spans)-pad)
+    bottom = min(column.bottom, max(b for _,b in column.content_spans)+pad)
+    if bottom<=top or bottom-top > .90*(column.bottom-column.top):
+        return column
+    with image.crop((column.left,column.top,column.right,column.bottom)) as region:
+        gray=np.array(region.convert('L'),dtype=np.uint8)
+    paper=float(np.percentile(gray,80))
+    threshold=paper-45
+    if threshold<50:
+        return column
+    outside=(gray<threshold).astype('uint8')
+    strong_count=int(outside.sum())
+    if not strong_count:
+        return column
+    outside[top-column.top:bottom-column.top]=0
+    _,_,stats,_=cv2.connectedComponentsWithStats(outside,8)
+    if int(outside.sum())>.005*strong_count or any(int(v)>=3 for v in stats[1:,4]):
+        return column
+    return replace(column,top=top,bottom=bottom,full_height_slot=False)
 
 
 def _prepare_page_crops(
@@ -6672,6 +7002,10 @@ def _prepare_page_crops(
             background = _paper_background(image)
             isolation_mode = _normalise_column_isolation_mode(isolation_mode)
             for column_index, column in enumerate(columns, start=1):
+                # The immutable geometry list is never modified. Only the
+                # model viewport may be tightened inside a user-selected ROI.
+                if fixed_region_rect and not full_height_context and not preserve_body_pixels:
+                    column = _tight_body_slot_for_transport(image,column)
                 # One authoritative visibility layer feeds every OCR model.
                 # Standard production mode (preserve_body_pixels=False) pastes
                 # only detector-approved body boxes and blanks Ruby exclusions.
@@ -7621,6 +7955,9 @@ def _iter_column_pages(
         crop_input_path: dict[tuple[str, int], str] = {}
         crop_input_sha256: dict[tuple[str, int], str] = {}
         ndlocr_page_input_sha256: dict[str, str] = {}
+        dynamic_review_dir = str(runtime_options.pop("column_dynamic_double_line_review_dir", "") or "")
+        dynamic_review_by_target: dict[tuple[str, int], dict] = {}
+
         crop_paths: list[str] = []
         detection_errors: dict[str, str] = {}
 
@@ -8101,7 +8438,6 @@ def _iter_column_pages(
                 target_column_ids is None
                 and ndlocr_page_mode in {"page", "hybrid"}
                 and recognition_engine == "ndlocr_lite"
-                and fixed_region_rect is not None
             )
             page_batch_used = False
             page_batch_successful_pages: set[str] = set()
@@ -8147,6 +8483,23 @@ def _iter_column_pages(
                     recognition_metrics["seconds"] += time.perf_counter() - page_batch_started
                     recognition_metrics["calls"] += 1
                     recognition_metrics["items"] += len(page_inputs)
+                # Optional independent geometry audit must never consume masked page
+                # detections. Reuse the primary page only if it contains original ROI
+                # pixels; otherwise execute a separate original-ROI page inference.
+                independent_by_page = {}
+                if dynamic_review_dir and raw_results is not None:
+                    try:
+                        if preserve_body_pixels:
+                            independent_by_page = {page_input_to_page[p]: (p, raw_results.get(p, (None, "missing"))) for p in page_inputs}
+                        else:
+                            audit_inputs, audit_to_page, _ = _prepare_ndlocr_page_inputs(
+                                page_paths, page_columns, temp / "independent_geometry_audit",
+                                fixed_region_rect=fixed_region_rect, preserve_body_pixels=True)
+                            audit_results = raw_method(audit_inputs, progress_callback=None)
+                            if audit_results is not None:
+                                independent_by_page = {audit_to_page[p]: (p, audit_results.get(p, (None, "missing"))) for p in audit_inputs}
+                    except Exception as exc:
+                        report_performance("dynamic_double_line_review_error", 0.0, {"error":str(exc)})
                 if raw_results is not None:
                     page_batch_used = True
                     for input_path in page_inputs:
@@ -8158,6 +8511,29 @@ def _iter_column_pages(
                             page_batch_failed_pages.add(page_path)
                             continue
                         page_batch_successful_pages.add(page_path)
+                        if page_path in independent_by_page:
+                            # Independent original-ROI NDL detection; never use reconstructed
+                            # masked pages as independent geometry evidence. Sidecar only.
+                            try:
+                                from core.native_dynamic_double_line import make_candidates
+                                import uuid
+                                root = Path(dynamic_review_dir)
+                                root.mkdir(parents=True, exist_ok=True)
+                                review_path = root / (f"p{page_number_by_path.get(page_path, 0):05d}_" + uuid.uuid4().hex)
+                                audit_path, (audit_blocks, audit_error) = independent_by_page[page_path]
+                                if audit_error:
+                                    raise RuntimeError(str(audit_error))
+                                with Image.open(audit_path) as independent_page:
+                                    reviews = make_candidates(independent_page, page_columns[page_path], audit_blocks or [],
+                                        {i: crop_input_path[(page_path,i)] for i in range(len(page_columns[page_path])) if (page_path,i) in crop_input_path},
+                                        review_path)
+                                payload = {"source": page_path, "ndl_input_sha256": _file_sha256(audit_path), "candidates": reviews}
+                                (review_path / "report.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                                for review in reviews:
+                                    dynamic_review_by_target[(page_path, review["column"]-1)] = review
+                            except Exception as exc:
+                                report_performance("dynamic_double_line_review_error", 0.0, {"page":page_path,"error":str(exc)})
+
                         page_targets = {
                             (page_path, column_index)
                             for column_index in range(len(page_columns[page_path]))
@@ -9544,6 +9920,8 @@ def _iter_column_pages(
                 target_key = (page_path, column_index)
                 result = recognized.get(target_key)
                 is_unresolved = target_key in unresolved_set or result is None
+                partial_length_risk = False
+                partial_length_raw = ""
                 if is_unresolved:
                     text = "□"
                     confidence = 0.0
@@ -9551,6 +9929,15 @@ def _iter_column_pages(
                 else:
                     text, confidence, _error = result
                     text_recognized_count += 1
+                    if _sparse_48px_partial_risk(
+                        text, column, recognition_engine,
+                        fixed_region_rect=fixed_region_rect, page_column_count=expected,
+                    ):
+                        partial_length_risk = True
+                        partial_length_raw = text
+                        # The missing span's exact location is not inferred.
+                        # The marker just means this whole column needs review.
+                        text += "□"
                     if "□" in text or "�" in text:
                         # Mixed real prefix + placeholder is not finished OCR.
                         manual_pending_count += 1
@@ -9688,12 +10075,18 @@ def _iter_column_pages(
                     ),
                     "column_ocr_transport": transport,
                 }
+                if target_key in dynamic_review_by_target:
+                    block["column_dynamic_double_line_review"] = dynamic_review_by_target[target_key]
                 block.update(sentence_meta)
                 if not is_unresolved and ("□" in text or "�" in text):
                     block.update({
                         "column_requires_handwriting": True,
-                        "column_ocr_failure_reason": "hayai_partial_output_requires_visual_review",
+                        "column_ocr_failure_reason": ("sparse_48px_partial_length_requires_visual_review"
+                            if partial_length_risk else "hayai_partial_output_requires_visual_review"),
                     })
+                    if partial_length_risk:
+                        block["column_ocr_candidates"].append({"text": partial_length_raw,
+                            "method": "partial_length_raw", "confidence": 0.0})
                 if is_unresolved:
                     block.update({
                         "column_ocr_empty": True,

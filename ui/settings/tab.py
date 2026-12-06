@@ -426,6 +426,7 @@ class SystemSettingsTab(QWidget):
     SETTINGS_APP = "NovelFormatter1"
 
     RESTORE_KEY = "reference_ui/restore_workspace"
+    RESTORE_PROJECT_KEY = "workspace/restore_last_project"
     REMEMBER_SUBTABS_KEY = "reference_ui/remember_subtabs"
     DEFAULT_SECTION_KEY = "reference_ui/default_section"
     START_MAXIMIZED_KEY = "reference_ui/start_maximized"
@@ -775,9 +776,12 @@ class SystemSettingsTab(QWidget):
             "恢复上次功能区优先于默认启动功能区；子页签可独立记忆。",
         )
         self._restore_workspace_cb = QCheckBox("启动时恢复上次功能区")
+        self._restore_project_cb = QCheckBox("启动时恢复上次项目")
+        self._restore_project_cb.setToolTip("关闭时启动不选择任何项目；已有项目仍可手动打开。")
         self._remember_subtabs_cb = QCheckBox("记住 OCR 与文字校对子页签")
         self._start_maximized_cb = QCheckBox("启动时最大化窗口")
         startup_box.addWidget(self._restore_workspace_cb)
+        startup_box.addWidget(self._restore_project_cb)
         startup_box.addWidget(self._remember_subtabs_cb)
         startup_box.addWidget(self._start_maximized_cb)
         default_row = QHBoxLayout()
@@ -1438,7 +1442,7 @@ class SystemSettingsTab(QWidget):
 
     def _build_about_page(self) -> QWidget:
         scroll, _page, layout = self._scroll_page()
-        card, box = self._make_card(f"Novel Formatter {VERSION}")
+        card, box = self._make_card("Novel Formatter 2.5")
         summary = QLabel(
             "日文书籍 OCR、逐列与逐字审校、文本修订、Formatter 和出版级 EPUB 导出的统一桌面工作台。"
         )
@@ -1470,6 +1474,9 @@ class SystemSettingsTab(QWidget):
     def _load(self) -> None:
         self._restore_workspace_cb.setChecked(
             self._settings.value(self.RESTORE_KEY, False, type=bool)
+        )
+        self._restore_project_cb.setChecked(
+            self._settings.value(self.RESTORE_PROJECT_KEY, False, type=bool)
         )
         self._remember_subtabs_cb.setChecked(
             self._settings.value(self.REMEMBER_SUBTABS_KEY, True, type=bool)
@@ -1523,6 +1530,7 @@ class SystemSettingsTab(QWidget):
     def current_preferences(self) -> dict:
         return {
             "restore_workspace": self._restore_workspace_cb.isChecked(),
+            "restore_last_project": self._restore_project_cb.isChecked(),
             "remember_subtabs": self._remember_subtabs_cb.isChecked(),
             "default_section": int(self._default_section_combo.currentData() or 0),
             "start_maximized": self._start_maximized_cb.isChecked(),
@@ -1539,6 +1547,7 @@ class SystemSettingsTab(QWidget):
     def _save(self, _checked=False, *, show_message: bool = True) -> None:
         prefs = self.current_preferences()
         self._settings.setValue(self.RESTORE_KEY, prefs["restore_workspace"])
+        self._settings.setValue(self.RESTORE_PROJECT_KEY, prefs["restore_last_project"])
         self._settings.setValue(self.REMEMBER_SUBTABS_KEY, prefs["remember_subtabs"])
         self._settings.setValue(self.DEFAULT_SECTION_KEY, prefs["default_section"])
         self._settings.setValue(self.START_MAXIMIZED_KEY, prefs["start_maximized"])
@@ -1557,6 +1566,7 @@ class SystemSettingsTab(QWidget):
 
     def _reset_defaults(self) -> None:
         self._restore_workspace_cb.setChecked(False)
+        self._restore_project_cb.setChecked(False)
         self._remember_subtabs_cb.setChecked(True)
         self._start_maximized_cb.setChecked(False)
         self._set_combo_data(self._language_combo, LANG_ZH)

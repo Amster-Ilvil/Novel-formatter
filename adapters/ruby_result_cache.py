@@ -64,7 +64,7 @@ def runtime_fingerprint(source_dir: str | Path, *, upstream_commit: str) -> str:
         names = coreml
     elif ((source / "TextDetector.quant.onnx").is_file() or (source / "TextDetector.onnx").is_file()) \
             and (source / "TransformerEncoder.onnx").is_file() and (source / "TransformerDecoder.onnx").is_file():
-        parts.append("backend:onnx")
+        parts.append("backend:onnx:static-contract-v81-1")
         names = onnx
     else:
         parts.append("backend:torch")

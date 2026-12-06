@@ -190,17 +190,31 @@ class OCRCropPreview(QLabel):
         self.setText("选择输入后在此显示图片，可拖框选定识别区域")
         self._update_overlay_geometry()
 
+    @staticmethod
+    def _normalize_overlay_rect(raw):
+        """Reject damaged/non-finite evidence coordinates before creating Qt widgets."""
+        if not isinstance(raw, (list, tuple)) or len(raw) < 4:
+            return None
+        try:
+            coords = tuple(float(value) for value in raw[:4])
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not all(math.isfinite(value) for value in coords):
+            return None
+        x0, y0, x1, y1 = (max(0.0, min(1.0, value)) for value in coords)
+        left, right = sorted((x0, x1))
+        top, bottom = sorted((y0, y1))
+        if right - left <= 0.0001 or bottom - top <= 0.0001:
+            return None
+        return left, top, right, bottom
+
     def _set_column_rects(self, rects):
         self._clear_column_overlays()
         for index, raw in enumerate(rects or [], start=1):
-            if not isinstance(raw, (list, tuple)) or len(raw) < 4:
+            rect = self._normalize_overlay_rect(raw)
+            if rect is None:
                 continue
-            x0, y0, x1, y1 = [max(0.0, min(1.0, float(v))) for v in raw[:4]]
-            left, right = sorted((x0, x1))
-            top, bottom = sorted((y0, y1))
-            if right - left <= 0.0001 or bottom - top <= 0.0001:
-                continue
-            self._column_rects_norm.append((left, top, right, bottom))
+            self._column_rects_norm.append(rect)
             frame = QFrame(self)
             frame.setStyleSheet(
                 f"background: transparent; border: 2px dashed {self.detector_box_color};"
@@ -223,19 +237,10 @@ class OCRCropPreview(QLabel):
     def _set_input_rects(self, rects):
         self._clear_input_overlays()
         for raw in rects or []:
-            if not isinstance(raw, (list, tuple)) or len(raw) < 4:
+            rect = self._normalize_overlay_rect(raw)
+            if rect is None:
                 continue
-            try:
-                x0, y0, x1, y1 = [
-                    max(0.0, min(1.0, float(value))) for value in raw[:4]
-                ]
-            except (TypeError, ValueError):
-                continue
-            left, right = sorted((x0, x1))
-            top, bottom = sorted((y0, y1))
-            if right - left <= 0.0001 or bottom - top <= 0.0001:
-                continue
-            self._input_rects_norm.append((left, top, right, bottom))
+            self._input_rects_norm.append(rect)
             overlay = QFrame(self)
             overlay.setStyleSheet(
                 f"background: transparent; border: 1px solid {self.input_box_color};"
@@ -246,19 +251,10 @@ class OCRCropPreview(QLabel):
     def _set_character_rects(self, rects):
         self._clear_character_overlays()
         for raw in rects or []:
-            if not isinstance(raw, (list, tuple)) or len(raw) < 4:
+            rect = self._normalize_overlay_rect(raw)
+            if rect is None:
                 continue
-            try:
-                x0, y0, x1, y1 = [
-                    max(0.0, min(1.0, float(value))) for value in raw[:4]
-                ]
-            except (TypeError, ValueError):
-                continue
-            left, right = sorted((x0, x1))
-            top, bottom = sorted((y0, y1))
-            if right - left <= 0.0001 or bottom - top <= 0.0001:
-                continue
-            self._character_rects_norm.append((left, top, right, bottom))
+            self._character_rects_norm.append(rect)
 
     def set_image(self, path: str):
         pm = self._load_cached_history_pixmap(path)

@@ -79,7 +79,7 @@ _LABELS = {
     "apple_vision": "Apple OCR",
     "ndlocr_lite": "NDLOCR-Lite",
     "manga_48px": "48px AR OCR",
-    "hayai_ocr": "Hayai OCR v2.7 Supernova",
+    "hayai_ocr": "Hayai OCR v2.7 Supernova ONNX INT8",
     "paddle_ocr": "PaddleOCR / PP-OCR",
     "paddle_aistudio": "PaddleOCR · AI Studio API",
 }
@@ -88,7 +88,7 @@ _SOURCE_URLS = {
     "apple_vision": "x-apple.systempreferences:com.apple.Software-Update-Settings.extension",
     "ndlocr_lite": "https://github.com/ndl-lab/ndlocr-lite/releases",
     "manga_48px": "https://github.com/zyddnys/manga-image-translator/releases",
-    "hayai_ocr": "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova",
+    "hayai_ocr": "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova-onnx",
     "paddle_ocr": "https://github.com/PaddlePaddle/PaddleOCR/releases",
     "paddle_aistudio": "https://aistudio.baidu.com/paddleocr",
 }
@@ -100,7 +100,7 @@ _GITHUB_LATEST = {
 }
 
 _HF_MODEL_API = {
-    "hayai_ocr": "https://huggingface.co/api/models/JustANormalTinkerer/hayai-ocr-v2.7-supernova",
+    "hayai_ocr": "https://huggingface.co/api/models/JustANormalTinkerer/hayai-ocr-v2.7-supernova-onnx",
 }
 
 # Retained as an empty compatibility interface for unrelated OCR contract checks.
@@ -387,12 +387,11 @@ def local_statuses() -> list[ModelUpdateStatus]:
         )
     )
 
-    # Hayai v2.7 ships as an official Transformers custom-code model, not
-    # the separately versioned legacy hayai-ocr PyPI wheel.
-    from adapters.hayai_ocr_adapter import SUPERNOVA_REVISION, SUPERNOVA_RUNTIME_VERSION
+    # The locally installed backend is the official v2.7 INT8 ONNX model.
+    from adapters.hayai_ocr_adapter import HAYAI_ONNX_REVISION, SUPERNOVA_RUNTIME_VERSION
     from adapters.ocr_runtime_catalog import probe_runtime
     hayai_probe = probe_runtime("hayai_ocr_supernova", refresh=True)
-    hayai_local = SUPERNOVA_REVISION if hayai_probe.installed else "未安装"
+    hayai_local = HAYAI_ONNX_REVISION if hayai_probe.installed else "未安装"
     hayai_ok = bool(hayai_probe.ready)
     statuses.append(
         ModelUpdateStatus(
@@ -403,7 +402,7 @@ def local_statuses() -> list[ModelUpdateStatus]:
             "未检查",
             "compatibility_locked" if hayai_ok else "repair_required",
             f"固定版本 {SUPERNOVA_RUNTIME_VERSION}；{hayai_probe.detail}。"
-            "仅支持官方仓库与此固定 revision，版本检查不执行模型替换。",
+            "版本检查只报告官方仓库状态，不会替换已部署权重。",
             False,
             "不可单独更新" if hayai_ok else "首次使用时安装/修复",
             _SOURCE_URLS["hayai_ocr"],

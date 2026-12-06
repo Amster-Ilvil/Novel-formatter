@@ -17,7 +17,8 @@ _SKIP = ("CommandPalette",)
 def polish_dialog(dialog: QDialog) -> None:
     if isinstance(dialog, QMessageBox) or type(dialog).__name__ in _SKIP:
         return
-    dialog.setProperty("nfPolished", True)
+    if dialog.property("nfPolished") is not True:
+        dialog.setProperty("nfPolished", True)
     try:
         screen = dialog.screen() or QGuiApplication.primaryScreen()
         if screen is not None:
@@ -31,10 +32,6 @@ def polish_dialog(dialog: QDialog) -> None:
         # otherwise retain an implicit default and become dangerous when it is
         # enabled later (for example FormatProfileDialog's Delete button).
         every_button = list(dialog.findChildren(QPushButton))
-        for button in every_button:
-            button.setDefault(False)
-            button.setAutoDefault(False)
-
         enabled_buttons = [b for b in every_button if b.isEnabled()]
         visible_buttons = [b for b in enabled_buttons if b.isVisible()]
         buttons = visible_buttons or enabled_buttons
@@ -55,34 +52,55 @@ def polish_dialog(dialog: QDialog) -> None:
 
         # Only an explicit primary action is allowed to become the Enter key
         # target. Editing dialogs intentionally get no default action.
-        if index is not None:
-            buttons[index].setAutoDefault(True)
-            buttons[index].setDefault(True)
+        default = buttons[index] if index is not None else None
+        for button in every_button:
+            if button is not default:
+                if button.isDefault():
+                    button.setDefault(False)
+                if button.autoDefault():
+                    button.setAutoDefault(False)
+        if default is not None:
+            if not default.autoDefault():
+                default.setAutoDefault(True)
+            if not default.isDefault():
+                default.setDefault(True)
     except Exception:
         pass            # 细节美化永远不能影响对话框本身
 
 
 class _DialogPolishFilter(QObject):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self._pending: set[QDialog] = set()
+
+    def _schedule_polish(self, dialog):
+        if dialog in self._pending:
+            return
+        self._pending.add(dialog)
+        QTimer.singleShot(0, lambda: self._finish_polish(dialog))
+
+    def _finish_polish(self, dialog):
+        try:
+            self._safe_polish(dialog)
+        finally:
+            self._pending.discard(dialog)
+
     def eventFilter(self, obj, event):
         event_type = event.type()
         if event_type == QEvent.Show and isinstance(obj, QDialog):
             polish_dialog(obj)
             # Qt may assign automatic defaults and some dialogs create platform
-            # action buttons lazily after showEvent. Re-apply across two queued
-            # cycles so late buttons follow the same primary-action policy.
-            QTimer.singleShot(0, lambda target=obj: self._polish_twice(target))
+            # action buttons lazily after showEvent. Re-apply after the current event
+            # cycle so late buttons follow the same primary-action policy.
+            self._schedule_polish(obj)
         elif event_type in (QEvent.Show, QEvent.EnabledChange) and isinstance(obj, QPushButton):
             try:
                 dialog = obj.window()
             except RuntimeError:
                 dialog = None
             if isinstance(dialog, QDialog) and not isinstance(dialog, QMessageBox):
-                QTimer.singleShot(0, lambda target=dialog: self._safe_polish(target))
+                self._schedule_polish(dialog)
         return False
-
-    def _polish_twice(self, dialog):
-        self._safe_polish(dialog)
-        QTimer.singleShot(0, lambda target=dialog: self._safe_polish(target))
 
     @staticmethod
     def _safe_polish(dialog):
@@ -93,6 +111,8 @@ class _DialogPolishFilter(QObject):
 
 
 def install_dialog_polish(app) -> None:
+    if isinstance(getattr(app, "_nf_dialog_polish", None), _DialogPolishFilter):
+        return
     flt = _DialogPolishFilter(app)
     app.installEventFilter(flt)
     app._nf_dialog_polish = flt          # 防止被回收

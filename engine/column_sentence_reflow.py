@@ -26,7 +26,9 @@ CLOSING_QUOTES = "」』）】》〉〕］〗〙〛”’\"'"
 STRONG_TERMINALS = "。．！？!?｡!?"
 ELLIPSIS_TERMINALS = ("……", "…", "‥‥", "...")
 DASH_TERMINALS = ("——", "――", "━━", "──")
-REFLOW_VERSION = 11
+REFLOW_VERSION = 15
+SCREENAI_REFLOW_VERSION = 13
+SCREENAI_NATIVE_REFLOW_VERSION = 14
 
 _BARE_SECTION_MARKER_RE = re.compile(r"^[0-9０-９]{1,3}[.．]?$")
 _FIELD_LABEL_RE = re.compile(r"^[\w・]{1,10}[：:]\s*\S")
@@ -45,8 +47,48 @@ _QUOTE_CLOSERS = "」』"
 _EXPECTED_QUOTE_CLOSE = {"「": "」", "『": "』"}
 
 
+_JP_PROSE_NEIGHBOR = re.compile(r"[ぁ-ゟ゠-ヿ一-龯々〆ヵヶ、。！？：；（）「」『』【】〈〉《》…]")
+_ASCII_PROSE_PUNCT = re.compile(r"[!?:;]+")
+_ASCII_WORD_CHAR = re.compile(r"[A-Za-z0-9_./@%+#&=\\-]")
+
+
+def _is_japanese_punctuation_context(value: str, start: int, end: int) -> bool:
+    # No global ASCII conversion. Preserve URLs, versions, code, abbreviations,
+    # numeric expressions and Latin identifiers even inside a Japanese line.
+    left = value[:start].rstrip()[-1:] or ""
+    right = value[end:].lstrip()[:1] or ""
+    if any(_ASCII_WORD_CHAR.fullmatch(ch) for ch in (left, right) if ch):
+        return False
+    return any(_JP_PROSE_NEIGHBOR.fullmatch(ch) for ch in (left, right) if ch)
+
+
 def _normalize_ellipsis_runs(value: str) -> str:
-    return _DOT_RUN_RE.sub("……", value)
+    def replacement(match: re.Match) -> str:
+        run = match.group(0)
+        # The old unconditional substitution destroyed real long ellipses and
+        # runs of middle dots. Preserve source punctuation already in Japanese.
+        if set(run) <= {"…"} or set(run) <= {"・", "･"}:
+            return run
+        if not _is_japanese_punctuation_context(value, match.start(), match.end()):
+            # An isolated ASCII ellipsis can be a column boundary fragment;
+            # defer its interpretation until neighbouring columns are joined.
+            return run
+        return "……"
+    return _DOT_RUN_RE.sub(replacement, value)
+
+
+def _normalize_prose_punctuation(value: str) -> str:
+    """Normalize recognizer ASCII punctuation only in Japanese prose context.
+
+    This is a display/reflow normalization; raw OCR and its source evidence
+    must remain unchanged. It does not rewrite letters, digits or kanji.
+    """
+    translation = str.maketrans("!?:;", "！？：；")
+    return _ASCII_PROSE_PUNCT.sub(
+        lambda m: m.group().translate(translation)
+        if _is_japanese_punctuation_context(value, m.start(), m.end()) else m.group(),
+        value,
+    )
 
 
 def _quote_stack_after(value: str) -> list[str]:
@@ -84,7 +126,7 @@ def normalize_column_text(text: str) -> str:
     # characters/short runs.  Japanese text does not require those spaces.
     value = re.sub(r"[\r\n]+", "", value)
     value = re.sub(r"(?<=[\u3040-\u30ff\u3400-\u9fff」』）】》〉])\s+(?=[\u3040-\u30ff\u3400-\u9fff「『（【《〈])", "", value)
-    return _normalize_ellipsis_runs(value)
+    return _normalize_prose_punctuation(_normalize_ellipsis_runs(value))
 
 
 
@@ -100,7 +142,7 @@ def join_column_parts(parts: Iterable[str]) -> str:
     # Individual OCR regions may each contain only one dot.  Normalize once more
     # after joining so ``." + "." + ".`` becomes one ellipsis rather than
     # three artificial sentences.
-    return _normalize_ellipsis_runs(output)
+    return _normalize_prose_punctuation(_normalize_ellipsis_runs(output))
 
 
 _QUOTE_OPEN_FOR_CLOSE = {"」": "「", "』": "『"}
@@ -264,6 +306,80 @@ def _column_ink_bounds(block: Block) -> tuple[float, float, float, float] | None
     return (left, width, top, bottom) if width > 0 and bottom > top else None
 
 
+
+def _screenai_ink_break_positions(indexed: list[tuple[int, Block]]) -> dict[int, dict]:
+    """High-evidence paragraph starts on dense Japanese physical-column pages.
+
+    Use source pixel spans, not OCR terminal characters or the full-height crop.
+    This is deliberately narrow: no inferred gaps across missing column IDs,
+    illustrations, pages, sparse layouts or same-column fragments. A geometry
+    boundary is a reviewable structural hint, never a fabricated punctuation
+    mark. Initially enabled only for the ScreenAI physical-column routes.
+    """
+    by_page: dict[int, list[tuple[int, Block, tuple[float, float, float, float], int]]] = {}
+    for pos, block in indexed:
+        if block.type not in BODY_TYPES or not normalize_column_text(block.text):
+            continue
+        ink = _column_ink_bounds(block)
+        if ink is None or len(_source_column_ids(block)) != 1:
+            continue
+        try:
+            column_index = int((block.metadata or {})['column_index'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        by_page.setdefault(_page(block), []).append((pos, block, ink, column_index))
+    hints: dict[int, dict] = {}
+    for page, rows in by_page.items():
+        if page <= 0 or len(rows) < 8:
+            continue
+        width = statistics.median(row[2][1] for row in rows)
+        if width <= 0:
+            continue
+        long = [row for row in rows if row[2][3] - row[2][2] >= width * 18]
+        if len(long) < 5:
+            continue
+        tops = sorted(row[2][2] for row in rows)
+        bottoms = sorted(row[2][3] for row in long)
+        top = tops[len(tops)//5]
+        bottom = bottoms[(len(bottoms) * 3)//4]
+        # Require a coherent bottom margin, otherwise a mixed illustration/layout
+        # could make early ending ink look like a paragraph break.
+        if sum(abs(b - bottom) <= width * 1.5 for b in bottoms) < 4:
+            continue
+        for previous, current in zip(rows, rows[1:]):
+            _, a, (ax, aw, at, ab), ai = previous
+            pos, b, (bx, bw, bt, bb), bi = current
+            if bi != ai + 1 or not 0 < (ax + aw/2) - (bx + bw/2) <= width * 2.6:
+                continue
+            if not (0.65 * width <= aw <= 1.5 * width and 0.65 * width <= bw <= 1.5 * width):
+                continue
+            # The current column must begin near the normal top margin, not
+            # partway down an illustration or other unusual layout region.
+            if not top - width * 0.9 <= bt <= top + width * 2.0:
+                continue
+            if bottom - ab < width * 3.0:
+                continue
+            text = normalize_column_text(b.text)
+            if not text or starts_post_quote_continuation(text):
+                continue
+            if text[0] in _QUOTE_CLOSERS or text[0] in STRONG_TERMINALS or text[0] in '、，,':
+                continue
+            opens_quote = text.startswith(('「', '『'))
+            indented = bt - top >= width * 0.85
+            if not (opens_quote or indented):
+                continue
+            hints[pos] = {
+                'method': 'physical_ink_tail_and_next_head_v1',
+                'previous_column_id': _source_column_ids(a)[0],
+                'next_column_id': _source_column_ids(b)[0],
+                'body_top_px': top, 'body_bottom_px': bottom,
+                'previous_ink_bottom_px': ab, 'next_ink_top_px': bt,
+                'typical_width_px': width, 'next_opens_quote': opens_quote,
+                'next_indented': indented,
+            }
+    return hints
+
+
 def _field_list_positions(indexed: list[tuple[int, Block]]) -> set[int]:
     """Find vertically printed lists with multiple aligned label:value columns."""
     columns = []
@@ -307,7 +423,7 @@ def _field_list_positions(indexed: list[tuple[int, Block]]) -> set[int]:
     return positions
 
 
-def _looks_numeric_section_marker(block: Block) -> bool:
+def _looks_numeric_section_marker(block: Block, neighbors: tuple[Block, ...] = ()) -> bool:
     """Return True for a tiny standalone numbered section-divider column.
 
     Japanese light novels commonly print bare section numbers (``4``, ``16``)
@@ -319,7 +435,12 @@ def _looks_numeric_section_marker(block: Block) -> bool:
     if block.type not in BODY_TYPES:
         return False
     text = normalize_column_text(block.text)
-    if not text or not _BARE_SECTION_MARKER_RE.fullmatch(text):
+    ink = _column_ink_bounds(block)
+    # A page-role OCR may append a spurious dash to a detached digit.
+    # Keep that candidate verbatim for comparison; only classify its structure.
+    bare = bool(_BARE_SECTION_MARKER_RE.fullmatch(text))
+    noisy = bool(ink and re.fullmatch(r"[0-9０-９]{1,3}[-－ー―—]", text))
+    if not (bare or noisy):
         return False
 
     column_ids = _source_column_ids(block)
@@ -332,6 +453,24 @@ def _looks_numeric_section_marker(block: Block) -> bool:
         estimated_chars = int(estimated_chars)
     except (TypeError, ValueError):
         estimated_chars = 0
+
+    if ink is not None:
+        left, width, top, bottom = ink
+        if bottom - top > min(180, max(60, width * 3)) or estimated_chars > 3:
+            return False
+        # Full-height crops include blank space. Require a real isolated ink
+        # atom and whitespace on the same page, not merely a numeric OCR string.
+        # A normal numeric prose column at the usual pitch is not a section.
+        adjacent = [_column_ink_bounds(other) for other in neighbors
+                    if _page(other) == _page(block) and other.type in BODY_TYPES]
+        adjacent = [other for other in adjacent if other is not None]
+        if not adjacent:
+            return False
+        for other_left, other_width, _, _ in adjacent:
+            gap = max(other_left - (left + width), left - (other_left + other_width))
+            if gap < 1.5 * max(width, other_width):
+                return False
+        return True
 
     bounds = _bbox_tuple(block)
     short_geometry = bool(bounds is not None and bounds[3] <= 0.12)
@@ -739,6 +878,8 @@ def _coalesce_physical_column_fragments(
                 ),
             }
 
+            if str(getattr(result.metadata, 'source_engine', '') or '') == 'screen_ai' and any((item.metadata or {}).get('screenai_detached_ruby_evidence') for item in source_blocks):
+                anchor.metadata['screenai_detached_ruby_evidence'] = [ev for item in source_blocks for ev in (item.metadata or {}).get('screenai_detached_ruby_evidence', [])]
             for duplicate_pos, duplicate in group[1:]:
                 duplicate.ocr_raw = duplicate.ocr_raw or duplicate.text
                 duplicate.text = ""
@@ -787,6 +928,11 @@ def reflow_columns_into_sentences(
     if max_columns < 2:
         max_columns = 2
 
+    # Native ScreenAI whole-page output can emit short lines before the
+    # rightmost body column. Restore validated page order before coalescing.
+    from adapters.screenai_page_order import prepare_native_vertical_pages
+    native_breaks = prepare_native_vertical_pages(result)
+
     # First reconstruct true printed columns.  Layout engines may return several
     # boxes for one x band (for example ``いや。`` and the following text), and
     # punctuation must never turn those OCR fragments into separate columns.
@@ -800,6 +946,8 @@ def reflow_columns_into_sentences(
     indexed.sort(key=lambda pair: (_order(pair[1]), pair[0]))
     source_engine = str(getattr(result.metadata, "source_engine", "") or "").lower()
     field_positions = _field_list_positions(indexed) if "gemini_ocr" in source_engine else set()
+    is_screenai = source_engine in {"screen_ai", "screen_ai+shared_geometry", "masked_column_ocr:screen_ai"}
+    ink_breaks = _screenai_ink_break_positions(indexed) if is_screenai else {}
 
     pending: list[Block] = []
     pending_positions: list[int] = []
@@ -917,12 +1065,16 @@ def reflow_columns_into_sentences(
             ),
             "ocr_review_column_count": max(1, len(source_column_ids) or len(review_regions)),
         }
+        if is_screenai:
+            ruby_sidecar = [ev for block in pending for ev in (block.metadata or {}).get('screenai_detached_ruby_evidence', [])]
+            if ruby_sidecar:
+                first.metadata['screenai_detached_ruby_evidence'] = ruby_sidecar
         if context_applied:
             first.metadata.update({
                 "sentence_context_reocr_primary_joined": join_column_parts(texts),
                 "sentence_context_reocr_text": context_candidate,
             })
-        if reason in {"title_boundary", "field_list_boundary", "max_columns", "document_end"} and not has_sentence_terminal(texts[-1]):
+        if reason in {"title_boundary", "field_list_boundary", "max_columns", "document_end", "physical_ink_paragraph_boundary", "screenai_native_paragraph_boundary"} and not has_sentence_terminal(texts[-1]):
             first.metadata["sentence_incomplete_needs_review"] = True
         if reason == "max_columns":
             first.metadata["column_reflow_safety_cap"] = max_columns
@@ -961,7 +1113,9 @@ def reflow_columns_into_sentences(
             and marker_geometry[3] - marker_geometry[2] <= marker_geometry[1] * 3
             and _page(block) == _page(indexed[loop_index + 1][1])
         )
-        if _looks_numeric_section_marker(block) or detached_list_marker:
+        neighbors = tuple(indexed[j][1] for j in (loop_index - 1, loop_index + 1)
+                          if 0 <= j < len(indexed))
+        if _looks_numeric_section_marker(block, neighbors) or detached_list_marker:
             flush(reason="section_marker_boundary")
             _mark_numeric_section_marker_atomic(block)
             continue
@@ -1029,7 +1183,24 @@ def reflow_columns_into_sentences(
             pending_text = join_column_parts(b.text for b in pending)
             if is_provisional_quote_terminal(pending_text) and not starts_post_quote_continuation(text):
                 flush(reason="provisional_quote_terminal")
+            elif (pos in ink_breaks and not has_sentence_terminal(pending_text)
+                  and _source_column_ids(pending[-1]) == [ink_breaks[pos]['previous_column_id']]):
+                # Missing OCR punctuation is not permission to erase a printed
+                # paragraph break. Keep the actual text intact, and expose the
+                # inferred boundary for human review.
+                pending[0].metadata = {**(pending[0].metadata or {}),
+                    "physical_ink_break_evidence": ink_breaks[pos]}
+                flush(reason="physical_ink_paragraph_boundary")
 
+        if pending and block.id in native_breaks:
+            hint = native_breaks[block.id]
+            if (pending[-1].id == hint['previous_block_id']
+                    and not starts_post_quote_continuation(text)
+                    and not has_sentence_terminal(join_column_parts(b.text for b in pending))):
+                pending[0].metadata = {**(pending[0].metadata or {}),
+                    'screenai_native_paragraph_break_evidence': hint,
+                    'sentence_incomplete_needs_review': True}
+                flush(reason='screenai_native_paragraph_boundary')
         pending.append(block)
         pending_positions.append(pos)
         last_column_text = text
@@ -1055,7 +1226,7 @@ def reflow_columns_into_sentences(
     # are removed.  Do not inspect punctuation inside a physical column: each
     # completed column group is already exactly one output line.
     result.metadata.column_sentence_reflow_applied = True
-    result.metadata.column_sentence_reflow_version = REFLOW_VERSION
+    result.metadata.column_sentence_reflow_version = (SCREENAI_NATIVE_REFLOW_VERSION if source_engine == "screen_ai" and any((b.metadata or {}).get("screenai_native_page_order") for b in result.blocks) else SCREENAI_REFLOW_VERSION if is_screenai else REFLOW_VERSION)
     result.metadata.column_sentence_reflow_max_columns = max_columns
 
     result.add_log(

@@ -1130,7 +1130,62 @@ class FormatterTab(QWidget):
         self._set_formatter_action_buttons_enabled(True)
         # MainWindow synchronization must not emit doc_formatted again; doing so
         # created feedback loops between Formatter, Compare and Replacement.
-        self._set_base_doc(doc, notify=False)
+        if str(getattr(doc.metadata, "source_engine", "") or "") == "screen_ai":
+            self._load_screenai_base_doc(doc)
+        else:
+            self._set_base_doc(doc, notify=False)
+
+    def _load_screenai_base_doc(self, doc):
+        # ScreenAI native symbol/word evidence makes a full-book snapshot tens
+        # of MB. Build both independent snapshots off the Qt event thread.
+        from ui.common.signals import safe_qt_emit
+        token = self._content_generation.begin()
+        self._original_doc = self._ocr_doc = self._fmt_doc = None
+        self._set_formatter_ai_buttons_enabled(False)
+        self._set_formatter_action_buttons_enabled(False)
+        self._progress.setRange(0, 0)
+        self._progress.setVisible(True)
+        self._refresh_editor_views()
+        signals = WorkerSignals(self)
+        refs = getattr(self, '_screenai_load_signals', None)
+        if refs is None:
+            refs = self._screenai_load_signals = {}
+        refs[token] = signals
+        def finished(copies):
+            refs.pop(token, None)
+            if not self._content_generation.is_current(token): return
+            try:
+                self._set_base_doc(doc, notify=False, prepared_copies=copies)
+            except Exception as exc:
+                failed(str(exc))
+                return
+            self._progress.setVisible(False)
+            self._set_formatter_ai_buttons_enabled(True)
+            self._set_formatter_action_buttons_enabled(True)
+        def failed(message):
+            refs.pop(token, None)
+            if not self._content_generation.is_current(token): return
+            self._progress.setVisible(False)
+            self._set_formatter_ai_buttons_enabled(True)
+            self._set_formatter_action_buttons_enabled(True)
+            if hasattr(self, '_formatter_ai_status'):
+                self._formatter_ai_status.setText('ScreenAI 正文载入失败：' + str(message))
+        signals.finished.connect(finished, Qt.ConnectionType.QueuedConnection)
+        signals.error.connect(failed, Qt.ConnectionType.QueuedConnection)
+        def worker():
+            try:
+                first=doc.snapshot_clone()
+                if not self._content_generation.is_current(token):
+                    safe_qt_emit(signals.finished, None)
+                    return
+                second=doc.snapshot_clone()
+                safe_qt_emit(signals.finished, (first, second))
+            except Exception as exc:
+                safe_qt_emit(signals.error, str(exc))
+        try:
+            threading.Thread(target=worker, daemon=True, name=f'screenai-formatter-load-{token}').start()
+        except Exception as exc:
+            failed(str(exc))
 
     def _set_rule_details_visible(self, visible: bool):
         self._rules_bar.setVisible(bool(visible))
@@ -1317,12 +1372,15 @@ class FormatterTab(QWidget):
         """Create an exact detached document snapshot without generic deepcopy."""
         return doc.snapshot_clone()
 
-    def _set_base_doc(self, doc: UnifiedDocument, notify: bool = True):
+    def _set_base_doc(self, doc: UnifiedDocument, notify: bool = True, *, prepared_copies=None):
         self._last_manual_batch_restore = None
         if hasattr(self, "_restore_batch_btn"):
             self._restore_batch_btn.setEnabled(False)
-        self._original_doc = self._snapshot_clone_document(doc)
-        self._ocr_doc = self._snapshot_clone_document(doc)
+        if prepared_copies is None:
+            self._original_doc = self._snapshot_clone_document(doc)
+            self._ocr_doc = self._snapshot_clone_document(doc)
+        else:
+            self._original_doc, self._ocr_doc = prepared_copies
         self._fmt_doc = None
         source_engine = str(getattr(doc.metadata, "source_engine", "") or "")
         pdf_mode = bool(getattr(doc.metadata, "pdf_text_layer_mode", False))
@@ -1726,7 +1784,7 @@ class FormatterTab(QWidget):
 
     def _import_docx(self):
         """
-        导入已经 OCR 识别过的 DOCX（Abbyy/Adobe 等输出），
+        导入已经 OCR 识别过的 DOCX（外部工具输出），
         直接作为 Formatter 的输入，只做后处理，不进入 OCR 流程。
         """
         path, _ = QFileDialog.getOpenFileName(

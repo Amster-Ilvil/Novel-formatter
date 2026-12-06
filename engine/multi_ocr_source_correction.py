@@ -576,6 +576,8 @@ def _source_document_role_metadata(document: UnifiedDocument, model_index: int, 
     granularity = {
         "column": "column",
         "page": "page",
+        "page2": "page",
+        "page3": "page",
         "sentence": "column",
         "review1": "column_review",
         "review2": "column_review",
@@ -633,7 +635,7 @@ def _build_model_registry_and_snapshots(
 
 
 def _validate_current_model_registry(registry: Sequence[dict], *, context: str = "当前 OCR 会话") -> None:
-    allowed_roles = {"column", "page", "sentence", "review1", "review2", "review3", "slot1", "slot2", "slot3"}
+    allowed_roles = {"column", "page", "sentence", "review1", "review2", "review3", "page2", "page3", "slot1", "slot2", "slot3"}
     if not registry:
         raise SourceCorrectionError(f"{context}没有模型注册信息。")
     seen_roles: set[str] = set()
@@ -727,14 +729,14 @@ def _multi_align(texts: Sequence[str]) -> list[tuple[str | None, ...]]:
         return [(char,) for char in values[0]]
     a, b = _nw_align(values[0], values[1])
     columns: list[list[str | None]] = [[ca, cb] for ca, cb in zip(a, b)]
-    for value in values[2:]:
+    for model_index, value in enumerate(values[2:], 2):
         representative = "".join(next((char for char in col if char is not None), "") for col in columns)
         rep_aligned, value_aligned = _nw_align(representative, value)
         rebuilt: list[list[str | None]] = []
         old_index = 0
         for rep_char, new_char in zip(rep_aligned, value_aligned):
             if rep_char is None:
-                rebuilt.append([None] * len(columns[0]) + [new_char])
+                rebuilt.append([None] * model_index + [new_char])
             else:
                 if old_index >= len(columns):
                     raise SourceCorrectionError("多模型字符对齐内部越界。")
@@ -956,7 +958,16 @@ def _decision_matches_current_evidence(decision: dict, model_ids: Sequence[str],
     if raw is not None and not isinstance(raw, dict):
         return False
     if isinstance(raw, dict) and raw:
-        raw_values = [str(value or "") for value in raw.values()]
+        # Registry-keyed evidence has an explicit identity. JSON object order
+        # is not a model order, and an obsolete registry must not be accepted.
+        if any(str(key).startswith("model:") for key in raw):
+            if set(raw) != set(model_ids):
+                return False
+            raw_values = [str(raw[model_id] or "") for model_id in model_ids]
+        else:
+            # Live UI decisions may still use display labels; the ordered
+            # evidence vector above remains authoritative for those records.
+            raw_values = [str(value or "") for value in raw.values()]
         if len(raw_values) != len(current_values) or raw_values != current_values:
             return False
     return True
@@ -984,7 +995,8 @@ def _canonical_decision_can_be_reopened_for_ai_review(decision: dict | None) -> 
     }:
         return False
     return (
-        source in {"external_ai_package", "ai_adjudication_result", "ai_overlay", "ai_final_verdict"}
+        source in {"external_ai_package", "ai_adjudication_result", "ai_overlay", "ai_final_verdict",
+                   "ai_canonical_verdict_current"}
         or source.startswith("external_ai")
         or source.startswith("cloud_ai")
         or source.startswith("ai_import")
@@ -1600,7 +1612,9 @@ def build_source_correction_payload(
         # the compare-only Unicode key says the sentence is equivalent.  Using
         # the raw segment type here used to re-open those rows during V5 export
         # and made the package contain more conflicts than the OCR Compare UI.
-        actual_conflict = bool(getattr(row, "is_conflict", False))
+        # Treat unresolved physical rejection as editable evidence, not a
+        # locked consensus. Keep the underlying is_conflict semantics intact.
+        actual_conflict = bool(getattr(row, "is_conflict", False) or getattr(row, "requires_rejection_review", False))
         provisional = bool(getattr(row, "provisional_consensus", False))
         # A two-independent-model agreement with a seeded/skipped reviewer is
         # useful as a Lean Fast Path candidate, but it is not independent 3-way
@@ -1633,7 +1647,7 @@ def build_source_correction_payload(
         # AI_OUTPUT can never disagree about whether the row is resolved.
         prior_reviewable = bool(
             review_prior_decisions
-            and actual_conflict
+            and review_required
             and resolved_verdict is not None
             and _canonical_decision_can_be_reopened_for_ai_review(resolved_verdict)
         )
@@ -1853,7 +1867,7 @@ def build_source_correction_payload(
         "provisional_consensus_rows": provisional_count,
         "review_provisional_consensus": bool(review_provisional_consensus),
         "editable_provisional_rows": pending_provisional_count,
-        "editable_review_rows": pending_conflict_count + pending_provisional_count + pending_common_mode_count + reviewable_prior_count,
+        "editable_review_rows": pending_conflict_count + pending_provisional_count + pending_common_mode_count,
         "pending_conflict_rows": pending_conflict_count,
         "pending_provisional_rows": pending_provisional_count,
         "pending_common_mode_rows": pending_common_mode_count,
@@ -4188,7 +4202,7 @@ def _comparison_from_sealed_package_rows(
         chapter_atomic_rows=sum(bool(row.atomic) for row in restored_rows),
     )
     for row in restored_rows:
-        if row.is_conflict:
+        if row.is_conflict or row.requires_rejection_review:
             comparison.conflict_rows += 1
         elif row.provisional_consensus:
             comparison.provisional_consensus_rows += 1
@@ -4854,7 +4868,7 @@ OCR 模型、不改变原物理列、不重新对齐；原始各模型分歧继�
 
 程序崩溃或重启后，可在 OCR 对比页选择“恢复纠错会话”，直接载入本 ZIP。无需重新 OCR。
 """
-        (folder / "README_AI.md").write_text(readme, encoding="utf-8")
+        (folder / "README_AI.md").write_text(readme + "\n出版级终审须使用全卷证据工作区：本 V5 包只允许修改开放项，冻结一致项不能改写。若发现共同错识、漏列或版面错误，保留原图位置并使用一键出版级 AI 裁决包复核，不能用本包声称整卷通过。\n", encoding="utf-8")
         if bundle_profile == "full_with_quick":
             package_files = [path for path in sorted(folder.rglob("*")) if path.is_file()]
             _report_progress(progress_callback, "压缩逐源纠错包", 0, 1)

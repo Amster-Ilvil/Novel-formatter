@@ -253,10 +253,11 @@ def _evidence_coverage_issues(entry) -> list[str]:
             for region in regions
             if str(region.get("column_id", "") or "")
         }
-        if region_ids:
-            missing = [value for value in column_ids if value not in region_ids]
-            if missing:
-                issues.append(f"missing_column_ids:{len(missing)}")
+        # A region count alone cannot establish the identity of known columns.
+        # Preserve legacy geometry without IDs only when no IDs were declared.
+        missing = [value for value in column_ids if value not in region_ids]
+        if missing:
+            issues.append(f"missing_column_ids:{len(missing)}")
     expected_pages: set[int] = set()
     for value in (getattr(entry, "pages", ()) or ()):
         try:

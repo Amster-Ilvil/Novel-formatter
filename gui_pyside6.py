@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Novel Formatter 2.5 — PySide6 GUI
+Novel Formatter 3.0 — PySide6 GUI
 七个主功能区：工作区 / 页面管理 / OCR 识别 / 格式处理 / 文字校对 / EPUB生成 / 设置。
 OCR/PDF 仍使用紧凑模式切换；文字校对由全文总览与图文对照在页内互切，macOS 简约风格，完整功能保留。
 
@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
     QDialog, QListWidget, QListWidgetItem, QListView, QButtonGroup, QInputDialog, QDoubleSpinBox, QSpinBox, QAbstractItemView, QStyle, QStyleOptionSlider,
     QTextBrowser, QColorDialog, QTableWidget, QTableWidgetItem, QHeaderView,
 )
-from PySide6.QtCore import Qt, Signal, QObject, QTimer, QRect, QPoint, QUrl, QDir, QModelIndex, QEvent, QSize, QSettings, QAbstractListModel
+from PySide6.QtCore import Qt, Signal, QObject, QTimer, QRect, QPoint, QUrl, QDir, QModelIndex, QEvent, QSize, QSettings, QAbstractListModel, QSignalBlocker
 from PySide6.QtGui import (
     QFont, QFontMetrics, QColor, QPixmap, QImage, QImageReader, QPainter, QIcon,
     QCursor, QKeySequence, QShortcut, QDesktopServices, QAction,
@@ -95,7 +95,6 @@ from ui.settings.ai_dialog import AISettingsDialog, ensure_ai_settings
 from ui.settings.tab import OCRModelUpdateDialog, SystemSettingsTab
 from ui.main_window.controller import MainWindowControllerMixin
 from ui.main_window.lazy_workspaces import LazyWorkspaceRegistry
-from ui.ai_image.tab import AIImageProcessingTab
 from ui.formatter.tab import FormatterTab, FormatProfileDialog
 from ui.epub.tab import EPUBTab
 from ui.navigation.sidebar import (
@@ -442,8 +441,7 @@ class OCRTab(QWidget):
         build_ocr_model_settings(self, top_row, OCR_ADAPTERS)
         build_ocr_preview_panel(self, top_row)
         build_ocr_progress_panel(self, main_v)
-        # multi-model ON therefore requires an explicit role selection and never
-        # silently inherits the locked single-model engine.
+        # Five-slot defaults never inherit the locked single-model engine.
         persisted_ja_mode_state = self._ocr_mode_settings.value(
             "ocr/mode_state/ja_vertical", ""
         )
@@ -451,8 +449,7 @@ class OCRTab(QWidget):
             self._select_adapter("hayai_ocr", True, None)
             for combo in getattr(self, "_multi_model_combos", []):
                 self._set_combo_value(combo, "")
-            # Fast-Core preset: keep the proven 924 three-model topology,
-            # but use the current transports/caches and Common-Mode GPT audit.
+            # V38 preset: two independent primary engines and selective 48px review.
             for combo, engine_id in zip(
                 (self._multi_model1_combo, self._multi_model2_combo,
                  self._multi_model3_combo),
@@ -502,6 +499,14 @@ class OCRTab(QWidget):
         combo.setCurrentIndex(index)
         combo.blockSignals(blocked)
 
+    def _on_findtext_body_toggled(self, checked: bool) -> None:
+        ruby = getattr(self, "_preserve_ruby_check", None)
+        if ruby is not None:
+            if checked:
+                ruby.setChecked(True)
+            ruby.setEnabled(not checked)
+            self._on_preserve_ruby_toggled(ruby.isChecked())
+
     def _on_preserve_ruby_toggled(self, checked: bool) -> None:
         """Toggle only the independent Ruby side-channel.
 
@@ -513,7 +518,7 @@ class OCRTab(QWidget):
         """
         scan_mode = getattr(self, "_ruby_scan_mode_combo", None)
         if scan_mode is not None:
-            scan_mode.setEnabled(bool(checked))
+            scan_mode.setEnabled(bool(checked) and not bool(getattr(getattr(self, "_findtext_body_check", None), "isChecked", lambda: False)()))
         # Deliberately do not call _on_column_cleanup_control_changed() here.
         # Ruby preservation is orthogonal to the user's normal-OCR cleanup
         # profile and must not turn the ordinary Ruby filter on/off.
@@ -548,12 +553,14 @@ class OCRTab(QWidget):
             "multi_evidence_policy": "full_evidence",
             "multi_role_column": combo_data("_multi_model1_combo"),
             "multi_role_page": combo_data("_multi_model2_combo"),
-            "multi_role_sentence": combo_data("_multi_model3_combo"),
-            "multi_role_review1": combo_data("_multi_model4_combo"),
-            "multi_role_review2": combo_data("_multi_model5_combo"),
-            "multi_role_review3": combo_data("_multi_model6_combo"),
-            "multi_role_schema": 2,
-            "multi_default_profile_version": 6,
+            "multi_role_sentence": "",
+            "multi_role_review1": combo_data("_multi_model3_combo"),
+            "multi_role_review2": "",
+            "multi_role_review3": "",
+            "multi_role_page2": combo_data("_multi_model4_combo"),
+            "multi_role_page3": combo_data("_multi_model5_combo"),
+            "multi_role_schema": 4,
+            "multi_default_profile_version": 7,
             # Legacy keys are kept empty so old readers cannot misinterpret the
             # role scheduler as positional all-model voting.
             "multi_model2": "",
@@ -572,6 +579,7 @@ class OCRTab(QWidget):
             "column_rescue_policy": combo_data("_column_rescue_policy_combo", "adaptive"),
             "ndlocr_page_mode": combo_data("_ndlocr_page_mode_combo", "hybrid"),
             "preserve_ruby": checked("_preserve_ruby_check", False),
+            "findtext_body": checked("_findtext_body_check", False),
             "ruby_scan_mode": combo_data("_ruby_scan_mode_combo", "smart_roi"),
             # Internal compatibility field remains in saved state and audit
             # data, but is intentionally not exposed as a normal UI option.
@@ -606,8 +614,8 @@ class OCRTab(QWidget):
             "vision_candidate_count": int_value("_vision_candidate_spin", 3),
             "vision_min_height": float_value("_vision_min_height_spin", 0.005),
             "shortcut_name": text_value("_shortcut_edit", "ExtractText") or "ExtractText",
-            "hayai_backend": combo_data("_hayai_backend_combo", "supernova"),
-            "hayai_device": combo_data("_hayai_device_combo", "auto"),
+            "hayai_backend": combo_data("_hayai_backend_combo", "onnx_int8"),
+            "hayai_device": combo_data("_hayai_device_combo", "cpu"),
             "paddle_pipeline": combo_data("_paddle_model_combo", "ocr"),
             "paddle_vl_backend": combo_data("_paddle_vl_backend_combo", "auto"),
             "paddle_source": combo_data("_paddle_source_combo", "auto"),
@@ -815,10 +823,10 @@ class OCRTab(QWidget):
             getattr(self, "_vision_backend_combo", None), vision_backend,
         )
         self._set_combo_value(
-            getattr(self, "_hayai_backend_combo", None), state.get("hayai_backend", "supernova")
+            getattr(self, "_hayai_backend_combo", None), state.get("hayai_backend", "onnx_int8")
         )
         self._set_combo_value(
-            getattr(self, "_hayai_device_combo", None), state.get("hayai_device", "auto")
+            getattr(self, "_hayai_device_combo", None), state.get("hayai_device", "cpu")
         )
         self._update_hayai_option_state()
         self._set_combo_value(
@@ -841,6 +849,8 @@ class OCRTab(QWidget):
             "review1": str(state.get("multi_role_review1", "") or ""),
             "review2": str(state.get("multi_role_review2", "") or ""),
             "review3": str(state.get("multi_role_review3", "") or ""),
+            "page2": str(state.get("multi_role_page2", "") or ""),
+            "page3": str(state.get("multi_role_page3", "") or ""),
         }
         valid_role_engines = {str(item[0]) for item in OCR_ADAPTERS if bool(item[5])}
         for _role, _engine in tuple(role_state.items()):
@@ -917,13 +927,16 @@ class OCRTab(QWidget):
             # preset. Custom role combinations are left untouched.
             role_state["sentence"] = ""
             role_state["review1"] = "manga_48px"
-        state["multi_default_profile_version"] = max(6, default_profile_version)
+        state["multi_default_profile_version"] = max(7, default_profile_version)
         # New execution exposes exactly one review model.  Historical review2/3
         # evidence remains readable from saved OCR documents, but hidden stale
         # settings must never launch extra models behind the user's back.
+        if role_schema < 4 and not role_state["review1"] and role_state["sentence"]:
+            role_state["review1"] = role_state["sentence"]
+        role_state["sentence"] = ""
         role_state["review2"] = ""
         role_state["review3"] = ""
-        state["multi_role_schema"] = 2
+        state["multi_role_schema"] = 4
         for role, value in role_state.items():
             self._set_combo_value(getattr(self, "_multi_role_combos", {}).get(role), value)
         self._set_combo_value(
@@ -969,6 +982,7 @@ class OCRTab(QWidget):
             ("_multi_parallel_first_check", "multi_parallel_first", False),
             ("_column_split_check", "column_split", False),
             ("_preserve_ruby_check", "preserve_ruby", False),
+            ("_findtext_body_check", "findtext_body", False),
             ("_column_ruby_filter_check", "column_auto_filter_ruby", True),
             ("_column_fragment_filter_check", "column_filter_fragments", False),
             ("_column_smart_crop_check", "column_smart_crop", True),
@@ -1019,6 +1033,8 @@ class OCRTab(QWidget):
         }.get(handwriting_mode)
         if radio is not None:
             radio.setChecked(True)
+        if hasattr(self, "_findtext_body_check"):
+            self._on_findtext_body_toggled(self._findtext_body_check.isChecked())
         if hasattr(self, "_preserve_ruby_check"):
             self._on_preserve_ruby_toggled(self._preserve_ruby_check.isChecked())
         self._column_preprocess_customized = preprocess_customized
@@ -1148,6 +1164,8 @@ class OCRTab(QWidget):
             if not japanese_mode:
                 self._column_split_check.setChecked(False)
                 self._column_sentence_reflow_check.setChecked(False)
+                if hasattr(self, "_findtext_body_check"):
+                    self._findtext_body_check.setChecked(False)
                 if hasattr(self, "_preserve_ruby_check"):
                     self._preserve_ruby_check.setChecked(False)
                 if hasattr(self, "_handwriting_trace_check"):
@@ -1156,7 +1174,9 @@ class OCRTab(QWidget):
                 self._vision_vertical_compat_check.setChecked(False)
             self._column_split_check.setEnabled(japanese_mode)
             if hasattr(self, "_preserve_ruby_check"):
-                self._preserve_ruby_check.setEnabled(japanese_mode)
+                self._preserve_ruby_check.setEnabled(japanese_mode and not bool(getattr(getattr(self, "_findtext_body_check", None), "isChecked", lambda: False)()))
+            if hasattr(self, "_findtext_body_check"):
+                self._findtext_body_check.setEnabled(japanese_mode)
             self._column_ocr_widget.setVisible(japanese_mode)
             self._ocr_reflow_widget.setVisible(japanese_mode)
             self._handwriting_card_widget.setVisible(profile.allow_japanese_handwriting)
@@ -1266,12 +1286,13 @@ class OCRTab(QWidget):
                 except Exception as exc:
                     details.append(f"Apple Vision：检测失败（{exc}）")
                 for cid in (
-                    "hayai_ocr_supernova", "ndlocr_lite",
+                    "hayai_ocr_supernova", "ndlocr_lite", "screen_ai",
                     "paddle_ocr", "paddle_structure", "paddle_vl", "manga_48px",
                 ):
                     probe = probe_runtime(cid, deep=deep, refresh=deep)
                     state = "本地可用" if probe.ready else ("环境已安装，模型待确认" if probe.installed else "未安装")
-                    details.append(f"{cid}：{state}（{probe.detail}）")
+                    display_name = "ScreenAI" if cid == "screen_ai" else cid
+                    details.append(f"{display_name}：{state}（{probe.detail}）")
                 ready = sum(
                     "本地可用" in row
                     or "Apple Live Text Helper：可用" in row
@@ -1439,11 +1460,13 @@ class OCRTab(QWidget):
         })
 
     def _selected_multi_ocr_slot_engines(self) -> list[str]:
-        """Return the three free multi-model slots in stable display order."""
+        """Return the five visible multi-model slots in stable display order."""
         combos = [
             getattr(self, "_multi_model1_combo", None),
             getattr(self, "_multi_model2_combo", None),
             getattr(self, "_multi_model3_combo", None),
+            getattr(self, "_multi_model4_combo", None),
+            getattr(self, "_multi_model5_combo", None),
         ]
         values = [str(combo.currentData() or "") for combo in combos if combo is not None]
         return [value for value in values if value]
@@ -1461,8 +1484,9 @@ class OCRTab(QWidget):
                 preset = {
                     "column": "hayai_ocr",
                     "page": "ndlocr_lite",
-                    "sentence": "",
                     "review1": "manga_48px",
+                    "page2": "",
+                    "page3": "",
                 }
                 for role, engine_id in preset.items():
                     self._set_combo_value(combos.get(role), engine_id)
@@ -1508,7 +1532,7 @@ class OCRTab(QWidget):
                     if not is_engine_compatible(engine_id, current_mode):
                         enabled = False
                         tooltip = "当前 OCR 模式不支持此模型"
-                    elif role != "page" and engine_id not in SUPPORTED_RECOGNIZERS:
+                    elif role not in {"page", "page2", "page3"} and engine_id not in SUPPORTED_RECOGNIZERS:
                         enabled = False
                         tooltip = "此模型只支持整页主模型槽位"
                     elif engine_id in selected_elsewhere.get(role, set()) and engine_id != own:
@@ -2225,10 +2249,10 @@ class OCRTab(QWidget):
             )
 
     def _update_hayai_option_state(self, *_args):
-        # Supernova is the only model; device choice remains user-configurable.
+        # The configured INT8 ONNX graph uses the CPU execution provider.
         if hasattr(self, "_hayai_device_combo"):
-            self._hayai_device_combo.setEnabled(True)
-            self._hayai_device_combo.setToolTip("")
+            self._hayai_device_combo.setEnabled(False)
+            self._hayai_device_combo.setToolTip("Hayai v2.7 ONNX INT8 当前固定使用 CPUExecutionProvider。")
 
     def _on_vision_backend_changed(self):
         backend_id = str(self._vision_backend_combo.currentData() or "native_helper")
@@ -2593,8 +2617,8 @@ class OCRTab(QWidget):
         elif engine_id == "hayai_ocr":
             from utils.apple_silicon_runtime import is_m6
             opts.update(
-                backend="supernova",
-                device=str(self._hayai_device_combo.currentData() or "auto"),
+                backend="onnx_int8",
+                device="cpu",
                 max_new_tokens=128,
                 segment_max_chars=(30 if is_m6() else 24),
                 segment_max_aspect=18.0,
@@ -2611,6 +2635,9 @@ class OCRTab(QWidget):
             )
             if panel is not None:
                 opts.update(panel.engine_options())
+        elif engine_id == "screen_ai":
+            from adapters.screenai_adapter import runtime_identity
+            opts.update(device="cpu", backend="ScreenAI", screenai_runtime_identity=runtime_identity())
         elif engine_id == "ndlocr_lite":
             opts.update(
                 device="cpu",
@@ -2830,8 +2857,13 @@ class OCRTab(QWidget):
                 vl_backend=str(opts.get("vl_backend") or "auto"),
                 **common_kwargs,
             )
+        if engine_id == "screen_ai":
+            from adapters.screenai_adapter import run as ocr_run
+            return ocr_run(independent_page=(role == "page"), **common_kwargs)
         if engine_id == "ndlocr_lite":
             from adapters.ndlocr_lite_adapter import run as ocr_run
+            if role == "page":
+                common_kwargs = dict(common_kwargs, retain_native_page_evidence=True, filter_running_headers=False)
             return ocr_run(**common_kwargs)
         if engine_id == "windows_snipping_ocr":
             from adapters.windows_snipping_ocr_adapter import run as ocr_run
@@ -2893,6 +2925,67 @@ class OCRTab(QWidget):
             ids.append("findtext_centernet_ruby")
         return list(dict.fromkeys(ids))
 
+    def _begin_screenai_install_after_confirmation(self, token: int, resume_callback) -> None:
+        """Download ScreenAI only after the user accepts the preflight prompt."""
+        self._ocr_preflight_active = True
+        self._run_btn.setEnabled(False)
+        if hasattr(self, "_phase_progress_lbl"):
+            self._phase_progress_lbl.setVisible(True)
+            self._phase_progress_lbl.setText("正在准备 ScreenAI 下载…")
+
+        signals = WorkerSignals()
+        self._ocr_preflight_signal_refs[token] = signals
+
+        def is_current() -> bool:
+            return self._ocr_preflight_generation.is_current(token)
+
+        def cleanup() -> None:
+            self._ocr_preflight_signal_refs.pop(token, None)
+            if is_current():
+                self._ocr_preflight_active = False
+                if not self._ocr_run_active:
+                    self._run_btn.setEnabled(True)
+                if hasattr(self, "_phase_progress_lbl") and not self._ocr_run_active:
+                    self._phase_progress_lbl.setVisible(False)
+
+        def progress(message: str) -> None:
+            if is_current() and hasattr(self, "_phase_progress_lbl"):
+                self._phase_progress_lbl.setText(str(message or "正在安装 ScreenAI…"))
+
+        def finished(_payload) -> None:
+            if not is_current():
+                self._ocr_preflight_signal_refs.pop(token, None)
+                return
+            cleanup()
+            try:
+                from adapters.ocr_runtime_catalog import clear_probe_cache
+                clear_probe_cache()
+            except Exception:
+                pass
+            QTimer.singleShot(0, resume_callback)
+
+        def failed(message: str) -> None:
+            if not is_current():
+                self._ocr_preflight_signal_refs.pop(token, None)
+                return
+            cleanup()
+            show_error_dialog(self, "ScreenAI 安装失败", str(message or "未知错误"))
+
+        signals.log.connect(progress)
+        signals.finished.connect(finished)
+        signals.error.connect(failed)
+
+        def worker() -> None:
+            try:
+                from adapters.screenai_installer import ensure_screenai_runtime
+                result = ensure_screenai_runtime(progress_callback=signals.log.emit)
+                signals.finished.emit(result)
+            except Exception:
+                import traceback
+                signals.error.emit(traceback.format_exc())
+
+        threading.Thread(target=worker, daemon=True, name=f"screenai-install-{token}").start()
+
     def _begin_runtime_installation_preflight(
         self,
         engine_ids: list[str],
@@ -2950,11 +3043,18 @@ class OCRTab(QWidget):
                 box.setIcon(QMessageBox.Warning)
                 box.setWindowTitle("需要安装 OCR 模型")
                 box.setText(confirmation)
-                install = box.addButton("安装并继续", QMessageBox.ButtonRole.AcceptRole)
+                screenai_missing = any(getattr(item, "id", "") == "screen_ai" for item in missing)
+                install = box.addButton(
+                    "确认下载并继续" if screenai_missing else "安装并继续",
+                    QMessageBox.ButtonRole.AcceptRole,
+                )
                 box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
                 box.setDefaultButton(install)
                 box.exec()
                 if box.clickedButton() is not install:
+                    return
+                if screenai_missing:
+                    self._begin_screenai_install_after_confirmation(token, resume_callback)
                     return
             QTimer.singleShot(0, resume_callback)
 
@@ -5455,13 +5555,10 @@ class MainWindow(MainWindowControllerMixin, QMainWindow):
         tabs = host.tabs
         old = tabs.widget(index)
         current = tabs.currentIndex()
-        tabs.blockSignals(True)
-        try:
+        with QSignalBlocker(tabs):
             tabs.removeTab(index)
             tabs.insertTab(index, widget, label)
             tabs.setCurrentIndex(current)
-        finally:
-            tabs.blockSignals(False)
         if old is not None and old is not widget:
             old.deleteLater()
 
@@ -5470,10 +5567,11 @@ class MainWindow(MainWindowControllerMixin, QMainWindow):
         if old is widget:
             return
         current = self._stack.currentIndex()
-        self._stack.removeWidget(old)
-        self._stack.insertWidget(index, widget)
-        if current >= 0:
-            self._stack.setCurrentIndex(current)
+        with QSignalBlocker(self._stack):
+            self._stack.removeWidget(old)
+            self._stack.insertWidget(index, widget)
+            if current >= 0:
+                self._stack.setCurrentIndex(current)
         if old is not None:
             old.deleteLater()
         pages = list(self._section_pages)
@@ -5589,6 +5687,31 @@ class MainWindow(MainWindowControllerMixin, QMainWindow):
         elif index == SECTION_EPUB:
             self._lazy_workspaces.get("epub")
 
+    def _open_native_glyph(self):
+        from ui.native_glyph_dialog import NativeGlyphDialog
+        try:
+            dialog = NativeGlyphDialog(self, manager=self._tab_pages.project_manager)
+            dialog.exec()
+            if dialog.publication_result:
+                from models.document import UnifiedDocument
+                loaded=self._tab_pages.project_manager.load_current_stage_document()
+                if loaded and loaded[0]=='native_glyph_publication':
+                    corrected=UnifiedDocument.from_dict(loaded[1])
+                    self._snapshot_registry.publish_aliases((loaded[0], "current"),corrected,clone=True)
+                    self._current_stage=loaded[0];self._doc=corrected
+                    self._tab_fmt.set_doc(corrected);self._tab_epub.set_doc(corrected,loaded[0]);self._ocr_fusion_export_stale=False
+                    self._tab_workspace.refresh_project_state()
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "原生活字", str(exc))
+
+    def _open_native_book_inventory(self):
+        from ui.native_book_inventory_dialog import NativeBookInventoryDialog
+        NativeBookInventoryDialog(self, project=self._tab_pages.project_manager.active_project).exec()
+
+    def _open_glyph_series(self):
+        from ui.glyph_series_dialog import GlyphSeriesDialog
+        GlyphSeriesDialog(self._tab_pages.project_manager, self).exec()
+
     def _ensure_ocr_subworkspace(self, index: int) -> QWidget:
         key = "pdf_text" if int(index) == 1 else "ocr"
         return self._lazy_workspaces.get(key)
@@ -5603,6 +5726,11 @@ class MainWindow(MainWindowControllerMixin, QMainWindow):
         from utils.qt_gc import install_gui_gc
         install_gui_gc()
         self.setWindowTitle(f"Novel Formatter {VERSION}")
+        glyph_menu = self.menuBar().addMenu("原生活字")
+        glyph_menu.addAction("工作区系列与字形库", self._open_glyph_series)
+        glyph_menu.addAction("整卷原图字格与墨迹审计", self._open_native_book_inventory)
+        glyph_action = glyph_menu.addAction("Native Glyph · 本地识别与字库")
+        glyph_action.triggered.connect(self._open_native_glyph)
         self.setMinimumSize(1180, 760)
         self.resize(1440, 900)
         self.setAcceptDrops(True)
@@ -5923,6 +6051,11 @@ def main():
 
     try:
         window = MainWindow()
+        if sys.platform == "win32":
+            # Build the OCR widgets before applying the application stylesheet.
+            # Creating them after the first OCR click repeatedly repolishes
+            # children as the Windows Qt layouts reparent them.
+            window._ensure_ocr_subworkspace(0)
     except Exception:
         import traceback
         details = traceback.format_exc()

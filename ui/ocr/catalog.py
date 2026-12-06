@@ -19,11 +19,16 @@ OCR_ADAPTERS = [
     ("manga_48px",   "48px AR OCR",       "漫画行识别", "#7C3AED",
      "Manga Image Translator 自回归漫画 OCR；文字列校正后缩放到 48px，Beam Search 逐字生成；首次使用下载约 195 MB 权重", True),
     ("hayai_ocr",    "Hayai OCR",    "高速 CJK", "#0F766E",
-     "Hayai OCR（约 150M）；NaFlex 多行/竖排识别，支持批处理、MPS/CUDA/CPU 与 INT4/INT8；页面强制先物理分列", True),
+     "Hayai v2.7 Supernova ONNX INT8（约 257 MiB）；NaFlex 多行/竖排识别，CPU 批处理；页面先物理分列", True),
+    ("screen_ai", "ScreenAI", "本地离线 · 实验", "#2563EB",
+     "原生文字行、词、字符框；优先用于分歧复核或独立整页识别。首次使用会先征求确认，再下载本地资源和独立依赖。", True),
 ]
 
 def adapter_available_on_current_platform(adapter_id: str) -> bool:
     key = str(adapter_id or "").strip().lower()
+    if key == "screen_ai":
+        from adapters.screenai_adapter import supported_platform
+        return supported_platform()
     if key == "windows_snipping_ocr":
         return sys.platform == "win32"
     if key == "apple_vision":

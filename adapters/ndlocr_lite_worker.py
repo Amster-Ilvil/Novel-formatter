@@ -57,7 +57,7 @@ def _provider_plan(mode: str, available: list[str], model_name: str, cache_dir: 
 
 def _install_ort_provider_policy(root: Path):
     import onnxruntime as ort
-    requested = os.environ.get("NOVEL_FORMATTER_NDLOCR_PROVIDER", "auto").strip().lower() or "auto"
+    requested = os.environ.get("NOVEL_FORMATTER_NDLOCR_PROVIDER", "cpu").strip().lower() or "cpu"
     available = list(ort.get_available_providers())
     cache_dir = os.environ.get("NOVEL_FORMATTER_NDLOCR_COREML_CACHE", "").strip()
     if cache_dir:
@@ -77,7 +77,7 @@ def _install_ort_provider_policy(root: Path):
         model_name = Path(str(model_path)).name if not isinstance(model_path, (bytes, bytearray)) else "memory-model"
         providers = _provider_plan(effective, available, model_name, cache_dir)
 
-        # NDLOCR-Lite 1.3.x explicitly passes ['CPUExecutionProvider'] even on
+        # Upstream versions explicitly pass ['CPUExecutionProvider'] even on
         # macOS. Replace only that exact CPU-only choice when our policy asks for
         # CoreML. Any future upstream CUDA/custom provider remains authoritative.
         positional = list(args)

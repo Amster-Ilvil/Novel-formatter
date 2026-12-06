@@ -25,12 +25,6 @@ if str(ROOT) not in sys.path:
 
 from PIL import Image
 
-from utils.apple_silicon_runtime import (
-    is_m6, recommended_cpu_threads, recommended_hayai_batch,
-    configure_torch_memory_safety, probe_torch_mps,
-)
-
-
 class _StatusEmitter:
     def __init__(self) -> None:
         self.enabled = os.environ.get("NOVEL_FORMATTER_HAYAI_STATUS") == "1"
@@ -81,91 +75,16 @@ class _StatusEmitter:
 
 
 
-def _torch_device_available(torch_module, device: str) -> bool:
-    key = str(device or "").strip().lower()
-    if key == "cuda":
-        try:
-            return bool(torch_module.cuda.is_available())
-        except Exception:
-            return False
-    if key == "mps":
-        return probe_torch_mps(torch_module)[0]
-    return key == "cpu"
-
-
-def _resolve_torch_device(torch_module, requested: str) -> tuple[str | None, str, str]:
-    """Return (device_arg, effective_device, warning) without hiding user errors."""
-    raw = str(requested or "auto").strip().lower()
-    if raw not in {"auto", "cpu", "cuda", "mps"}:
-        raw = "auto"
-    if raw == "auto":
-        if _torch_device_available(torch_module, "cuda"):
-            return None, "cuda", ""
-        if _torch_device_available(torch_module, "mps"):
-            return None, "mps", ""
-        try:
-            mps_built = bool(torch_module.backends.mps.is_built())
-        except Exception:
-            mps_built = False
-        warning = ""
-        if mps_built:
-            _ok, detail = probe_torch_mps(torch_module)
-            warning = (
-                "PyTorch 已编译 MPS，但真实 tensor probe 未通过；本次自动使用 CPU："
-                + detail + "。Apple Silicon 上请检查是否误用了 x86_64/Rosetta Python。"
-            )
-        return None, "cpu", warning
-    if _torch_device_available(torch_module, raw):
-        return raw, raw, ""
-    return "cpu", "cpu", f"请求的 {raw.upper()} 当前不可用，已自动回退到 CPU；识别功能保持可用。"
-
-
 def _release_accelerator_cache() -> None:
     try:
         import gc
         gc.collect()
     except Exception:
         pass
-    try:
-        import torch
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-        mps_available = bool(
-            hasattr(torch, "backends")
-            and hasattr(torch.backends, "mps")
-            and torch.backends.mps.is_available()
-        )
-        if mps_available and hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache"):
-            try:
-                torch.mps.empty_cache()
-            except Exception:
-                pass
-    except Exception:
-        pass
+
 
 def _configure_runtime(recognizer) -> tuple[object, str]:
-    try:
-        import torch
-    except Exception:
-        return nullcontext, str(getattr(recognizer, "device", "cpu"))
-
-    try:
-        requested_threads = int(os.environ.get("NOVEL_FORMATTER_HAYAI_OCR_THREADS", "0") or 0)
-    except ValueError:
-        requested_threads = 0
-    if requested_threads <= 0:
-        requested_threads = recommended_cpu_threads()
-    try:
-        torch.set_num_threads(requested_threads)
-    except Exception:
-        pass
-    configure_torch_memory_safety(torch)
-    if is_m6() and hasattr(torch, "set_float32_matmul_precision"):
-        try:
-            torch.set_float32_matmul_precision("high")
-        except Exception:
-            pass
-    return torch.inference_mode, str(getattr(recognizer, "device", "cpu"))
+    return nullcontext, str(getattr(recognizer, "device", "CPUExecutionProvider"))
 
 
 _LAST_EFFECTIVE_BATCH = 0
@@ -230,45 +149,28 @@ def _recognize_batch(recognizer, inference_context, paths: list[str], max_new_to
             return [{"ok": False, "path": path, "error": str(exc or first_error)}], 1, True
 
 
-class _SupernovaRecognizer:
-    """Official v2.7 Transformers 5 inference."""
+class _HayaiONNXRecognizer:
+    """Run the pinned Hayai v2.7 INT8 graph pair through ONNX Runtime CPU."""
 
+    def __init__(self, model_dir: Path, *, max_num_patches: int, threads: int):
+        model_dir = model_dir.expanduser().resolve()
+        if str(model_dir) not in sys.path:
+            sys.path.insert(0, str(model_dir))
+        from inference_onnx import HayaiONNXPipeline
 
-    def __init__(self, device: str, *, max_num_patches: int, requested_quantize: str):
-        from transformers import AutoModel, AutoProcessor
-        from adapters.hayai_ocr_adapter import (
-            SUPERNOVA_MODEL, SUPERNOVA_REVISION, _supernova_model_location,
+        self.model_dir = model_dir
+        self.max_num_patches = max(1, int(max_num_patches or 256))
+        self.device = "CPUExecutionProvider"
+        self.pipeline = HayaiONNXPipeline(
+            model_dir=model_dir,
+            precision="int8",
+            providers=["CPUExecutionProvider"],
+            num_threads=max(1, int(threads or 4)),
         )
-        import torch
-        source = _supernova_model_location()
-        local = Path(source).expanduser().is_dir()
-        opts = {"trust_remote_code": True}
-        if not local:
-            if source != SUPERNOVA_MODEL:
-                raise RuntimeError("拒绝载入未经批准的远端 Supernova 模型")
-            opts["revision"] = SUPERNOVA_REVISION
-            opts["code_revision"] = SUPERNOVA_REVISION
-        self.device = device
-        self.max_num_patches = max_num_patches
-        self.requested_quantize = requested_quantize
-        # Using a local model means remote code is loaded from that local path.
-        # When online, both code and weights are fixed to the same revision.
-        # MPS supports native half precision. Keep an explicit fp32 escape hatch
-        # for diagnosing numerical differences on future model revisions.
-        precision = os.environ.get("NOVEL_FORMATTER_HAYAI_MPS_DTYPE", "float16").strip().lower()
-        if device == "mps" and precision not in {"float16", "float32"}:
-            raise ValueError("NOVEL_FORMATTER_HAYAI_MPS_DTYPE must be float16 or float32")
-        if device == "mps":
-            opts["dtype"] = torch.float16 if precision == "float16" else torch.float32
-        self.model = AutoModel.from_pretrained(source, **opts).to(device).eval()
-        self.processor = AutoProcessor.from_pretrained(source, trust_remote_code=True,
-            **({"revision": SUPERNOVA_REVISION, "code_revision": SUPERNOVA_REVISION} if not local else {}))
-        if device != "cuda":
-            os.environ.setdefault("HAYAI_DISABLE_COMPILE", "1")
 
     def __call__(self, images, *, max_new_tokens=128, repetition_penalty=1.0):
         if repetition_penalty != 1.0:
-            raise ValueError("Supernova OCR requires repetition_penalty=1.0")
+            raise ValueError("Hayai ONNX OCR requires repetition_penalty=1.0")
         single = isinstance(images, (str, Path, Image.Image))
         batch = [images] if single else list(images)
         pil_images = []
@@ -278,22 +180,23 @@ class _SupernovaRecognizer:
             else:
                 with Image.open(item) as src:
                     pil_images.append(src.convert("RGB"))
-        # CUDA Graphs are upstream's optimized path; CPU/MPS use eager mode.
-        result = self.model.ocr(
-            pil_images if not single else pil_images[0], self.processor,
+        result = self.pipeline.ocr(
+            pil_images[0] if single else pil_images,
             max_patches=self.max_num_patches,
             max_new_tokens=max_new_tokens,
-            use_cuda_graph=self.device == "cuda",
+            batch_size=max(1, min(4, len(pil_images))),
         )
         return result
 
 
 def main() -> None:
-    from adapters.hayai_ocr_adapter import SUPERNOVA_REVISION, _supernova_model_location
+    from adapters.hayai_ocr_adapter import (
+        HAYAI_ONNX_MODEL_DIR, HAYAI_ONNX_REVISION, _resolved_model_cache,
+    )
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--stream", action="store_true")
-    parser.add_argument("--backend", choices=("supernova",), default="supernova")
+    parser.add_argument("--backend", choices=("onnx_int8",), default="onnx_int8")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--max-new-tokens", type=int, default=128)
     parser.add_argument("--max-num-patches", type=int, default=256)
@@ -304,41 +207,19 @@ def main() -> None:
     status = _StatusEmitter()
     status.start("startup")
     try:
-        status.phase("import_torch")
-        import torch
-        status.phase("resolve_device")
-        device_arg, effective_device_hint, device_warning = _resolve_torch_device(torch, args.device)
-        if effective_device_hint in {"cpu", "mps"}:
-            os.environ.setdefault("HAYAI_DISABLE_COMPILE", "1")
-        try:
-            mps_built = bool(torch.backends.mps.is_built())
-        except Exception:
-            mps_built = False
-        mps_available, mps_probe_detail = probe_torch_mps(torch)
-        if status.enabled:
-            import platform
-            status.send({
-                "status": "device_resolved",
-                "elapsed_seconds": 0,
-                "requested_device": str(args.device or "auto"),
-                "effective_device": effective_device_hint,
-                "torch_version": str(getattr(torch, "__version__", "")),
-                "machine": platform.machine(),
-                "mps_built": mps_built,
-                "mps_available": mps_available,
-                "mps_probe_detail": mps_probe_detail,
-                "offline_mode": os.environ.get("NOVEL_FORMATTER_HAYAI_OFFLINE_ACTIVE") == "1",
-            })
-        configure_torch_memory_safety(torch)
-        status.phase("import_hayai")
+        status.phase("import_onnx")
+        import onnxruntime as ort
+        threads = int(os.environ.get("NOVEL_FORMATTER_HAYAI_OCR_THREADS", "4") or 4)
+        if "CPUExecutionProvider" not in ort.get_available_providers():
+            raise RuntimeError("ONNX Runtime 未提供 CPUExecutionProvider")
         status.phase("load_model")
-        recognizer = _SupernovaRecognizer(
-            effective_device_hint,
+        recognizer = _HayaiONNXRecognizer(
+            _resolved_model_cache(),
             max_num_patches=max(1, int(args.max_num_patches or 256)),
-            requested_quantize="none",
+            threads=threads,
         )
-        status.phase("configure_runtime")
-        inference_context, device_label = _configure_runtime(recognizer)
+        inference_context, device_label = nullcontext, "CPUExecutionProvider"
+        device_warning = ""
     except Exception as exc:
         status.pause()
         status.send({"ok": False, "path": "", "error": f"Hayai OCR 模型初始化失败: {exc}"})
@@ -349,16 +230,16 @@ def main() -> None:
         "ok": True,
         "ready": True,
         "device": device_label,
-        "backend": "supernova",
-        "quantize": "none",
-        "requested_quantize": "none",
-        "effective_quantize": "none",
+        "backend": "onnx_int8",
+        "quantize": "int8",
+        "requested_quantize": "int8",
+        "effective_quantize": "int8",
         "warning": device_warning,
-        "model": _supernova_model_location(),
-        "model_revision": SUPERNOVA_REVISION,
+        "model": str(HAYAI_ONNX_MODEL_DIR),
+        "model_revision": HAYAI_ONNX_REVISION,
         "input_contract": "isolated-crop-batch",
         "max_num_patches": int(getattr(recognizer, "max_num_patches", args.max_num_patches)),
-        "offline_mode": os.environ.get("NOVEL_FORMATTER_HAYAI_OFFLINE_ACTIVE") == "1",
+        "offline_mode": True,
     })
 
     max_new_tokens = max(32, min(192, int(args.max_new_tokens or 128)))

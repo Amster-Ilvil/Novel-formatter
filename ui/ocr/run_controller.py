@@ -10,6 +10,7 @@ from pathlib import Path
 from PySide6.QtGui import QImageReader
 
 from core.project_workspace import ProjectWorkspaceManager
+from models.document import UnifiedDocument
 from ui.common.signals import WorkerSignals
 from ui.common.toast import notify
 from ui.localized_dialogs import LocalizedMessageBox as QMessageBox
@@ -21,40 +22,7 @@ from ui.ocr.run_preflight import build_run_preflight
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _bounded_review_rows(rows, review_engine: str, *, column_budget: int | None = None):
-    """Select high-value disagreement rows under an explicit physical-column budget.
-
-    Returned rows remain ordinary unresolved conflicts. This helper only decides
-    where an expensive reviewer is allowed to acquire extra OCR evidence.
-    """
-    high_value_rows = [row for row in rows if row.high_value_review_evidence]
-    if column_budget is None:
-        default_budget = 80 if str(review_engine) == "manga_48px" else 256
-        try:
-            column_budget = max(0, int(os.environ.get(
-                "NOVEL_FORMATTER_REVIEW_MAX_COLUMNS", str(default_budget)
-            ) or default_budget))
-        except (TypeError, ValueError):
-            column_budget = default_budget
-    column_budget = max(0, int(column_budget))
-    ranked_rows = sorted(
-        high_value_rows,
-        key=lambda row: (-float(row.local_review_priority), int(row.index)),
-    )
-    selected = []
-    column_ids: set[str] = set()
-    for row in ranked_rows:
-        row_ids = {str(value) for value in (row.column_ids or ()) if str(value)}
-        added = row_ids - column_ids
-        if column_budget <= 0:
-            break
-        if column_ids and len(column_ids) + len(added) > column_budget:
-            continue
-        selected.append(row)
-        column_ids.update(row_ids)
-        if len(column_ids) >= column_budget:
-            break
-    return selected, column_ids, column_budget
+from core.ocr_review_budget import _bounded_review_rows
 
 
 class OcrRunController:
@@ -138,6 +106,7 @@ def _run_ocr_impl(
     ocr_profile = preflight.ocr_profile
     ruby_preserve_enabled = preflight.ruby_preserve_enabled
     ruby_scan_mode_snapshot = preflight.ruby_scan_mode
+    findtext_body_enabled = preflight.findtext_body_enabled
     multi_role_enabled = preflight.multi_role_enabled
     multi_local_retry_enabled = preflight.multi_local_retry_enabled
     multi_smart_router_enabled = preflight.multi_smart_router_enabled
@@ -169,6 +138,24 @@ def _run_ocr_impl(
             ),
         )
         return
+
+    # 让页面管理页也能看到同一批输入的缩略图（两个页签共享同一次导入结果）
+    main_win = self.window()
+    page_overrides_snapshot: dict[int, str] = {}
+    page_manager = getattr(main_win, "_tab_pages", None)
+    if page_manager is not None:
+        # Page Manager may remember the original PDF/folder while OCR runs on
+        # its expanded page-image list.  Compare both representations; the
+        # old raw-input-only equality silently discarded confirmed labels and
+        # sent covers/TOC/illustrations/back matter into MacOCR.
+        from engine.page_ocr_policy import confirmed_overrides_for_active_inputs
+        page_overrides_snapshot = confirmed_overrides_for_active_inputs(
+            active_inputs=inputs,
+            page_images=getattr(page_manager, "page_images", []) or [],
+            raw_inputs=getattr(page_manager, "_last_loaded_raw_inputs", []) or [],
+            page_overrides=getattr(page_manager, "page_overrides", {}) or {},
+            auto_suggested=getattr(page_manager, "_auto_suggested", set()) or set(),
+        )
 
     # Freeze every model option on the GUI thread.  The builder owns the
     # detached option copies and the multi-model-only canonical mask policy;
@@ -205,23 +192,6 @@ def _run_ocr_impl(
     preview_epoch = self._preview_temp_store.begin_run()
     preview_dir_holder = {"path": ""}
 
-    # 让页面管理页也能看到同一批输入的缩略图（两个页签共享同一次导入结果）
-    main_win = self.window()
-    page_overrides_snapshot: dict[int, str] = {}
-    page_manager = getattr(main_win, "_tab_pages", None)
-    if page_manager is not None:
-        # Page Manager may remember the original PDF/folder while OCR runs on
-        # its expanded page-image list.  Compare both representations; the
-        # old raw-input-only equality silently discarded confirmed labels and
-        # sent covers/TOC/illustrations/back matter into MacOCR.
-        from engine.page_ocr_policy import confirmed_overrides_for_active_inputs
-        page_overrides_snapshot = confirmed_overrides_for_active_inputs(
-            active_inputs=inputs,
-            page_images=getattr(page_manager, "page_images", []) or [],
-            raw_inputs=getattr(page_manager, "_last_loaded_raw_inputs", []) or [],
-            page_overrides=getattr(page_manager, "page_overrides", {}) or {},
-            auto_suggested=getattr(page_manager, "_auto_suggested", set()) or set(),
-        )
     self._latest_single_doc = None
     self._switch_view("log")
     self._ocr_log_buffer.clear()
@@ -234,6 +204,8 @@ def _run_ocr_impl(
         f"🧭 OCR 模式：{ocr_profile.label} · {ocr_profile.language} · "
         f"{ocr_profile.writing_direction}"
     )
+    if findtext_body_enabled:
+        self._log_view.appendPlainText("第四正文模型：findtextCenterNet 独立整页 + 自动 Ruby；共用一次推理，不参与旧版自动投票。")
     if ruby_preserve_enabled:
         self._log_view.appendPlainText(
             "💎 Ruby 保留：已开启。普通 OCR 继续只识别 Ruby-free 分列正文；"
@@ -242,7 +214,7 @@ def _run_ocr_impl(
                 if ruby_scan_mode_snapshot == "smart_roi"
                 else "findtextCenterNet 使用全页精确扫描（慢）。"
             )
-            + " Ruby 证据不参与正文投票/融合。"
+            + " Ruby 与第四正文证据均不参与旧版自动投票；第四正文供 AI 校勘。"
         )
     if page_overrides_snapshot:
         from engine.page_ocr_policy import should_skip_page_ocr
@@ -307,6 +279,8 @@ def _run_ocr_impl(
             runtime_backend_config[configured_engine].setdefault(
                 "apple_backend", options.get("apple_backend") or "native_helper"
             )
+        elif configured_engine == "screen_ai":
+            runtime_backend_config[configured_engine].update(backend="ScreenAI", device="cpu")
         elif configured_engine == "ndlocr_lite":
             runtime_backend_config[configured_engine].setdefault("backend", "NDLOCR-Lite / ONNX Runtime")
             runtime_backend_config[configured_engine].setdefault("device", "provider-selected")
@@ -314,13 +288,14 @@ def _run_ocr_impl(
             runtime_backend_config[configured_engine].setdefault(
                 "backend",
                 {
-                    "hayai_ocr": "PyTorch / Transformers 5 Supernova",
+                    "hayai_ocr": "Hayai v2.7 ONNX INT8",
                     "manga_48px": "PyTorch",
                     "paddle_ocr": str(options.get("pipeline") or "PaddleOCR"),
                 }[configured_engine],
             )
             runtime_backend_config[configured_engine].setdefault(
-                "device", str(options.get("device") or "runtime-selected")
+                "device", ("CPUExecutionProvider" if configured_engine == "hayai_ocr"
+                           else str(options.get("device") or "runtime-selected"))
             )
         elif configured_engine == "paddle_aistudio":
             runtime_backend_config[configured_engine].setdefault("backend", "PaddleOCR AI Studio API")
@@ -329,6 +304,7 @@ def _run_ocr_impl(
         runtime_backend_config["ruby"] = {
             "engine": "findtextCenterNet",
             "scan_mode": ruby_scan_mode_snapshot,
+            "body_evidence": findtext_body_enabled,
             "backend_priority": ["CoreML", "ONNX Runtime", "PyTorch"],
         }
     performance_trace = OcrPerformanceTrace(
@@ -348,6 +324,7 @@ def _run_ocr_impl(
             "multi_model": bool(multi_role_enabled),
             "ocr_mode": ocr_mode_snapshot,
             "ruby_preservation": ruby_preserve_enabled,
+            "findtext_body_evidence": findtext_body_enabled,
             "ruby_scan_mode": ruby_scan_mode_snapshot if ruby_preserve_enabled else "disabled",
             "image_preparation_worker_limit": runtime_limits.as_dict()["image_prepare"],
             "image_encode_worker_limit": runtime_limits.as_dict()["image_encode"],
@@ -368,6 +345,7 @@ def _run_ocr_impl(
                 "apple_vision": "apple_vision_adapter.py",
                 "windows_snipping_ocr": "windows_snipping_ocr_adapter.py",
                 "ndlocr_lite": "ndlocr_lite_adapter.py",
+                "screen_ai": "screenai_adapter.py",
                 "hayai_ocr": "hayai_ocr_adapter.py",
                 "manga_48px": "manga_48px_adapter.py",
                 "paddle_ocr": "paddle_ocr_adapter.py",
@@ -386,8 +364,13 @@ def _run_ocr_impl(
             # every engine.
             shared_ocr_impl = project_manager.implementation_fingerprint([
                 source_root / "gui_pyside6.py",
+                source_root / "ui" / "ocr" / "run_controller.py",
                 source_root / "core" / "ocr_runtime_optimizer.py",
                 source_root / "core" / "multi_ocr_roles.py",
+                source_root / "core" / "ocr_review_budget.py",
+                source_root / "adapters" / "ocr_engine_common.py",
+                source_root / "engine" / "page_sentence_projector.py",
+                source_root / "engine" / "multi_ocr_compare.py",
                 source_root / "core" / "ocr_smart_router.py",
                 source_root / "core" / "ocr_segment_cache.py",
                 source_root / "engine" / "column_sentence_reflow.py",
@@ -413,6 +396,7 @@ def _run_ocr_impl(
                     "smart_router": bool(multi_smart_router_enabled),
                     "ocr_mode": ocr_mode_snapshot,
                     "ruby_preservation": ruby_preserve_enabled,
+                    "findtext_body_evidence": findtext_body_enabled,
                     "ruby_scan_mode": ruby_scan_mode_snapshot if ruby_preserve_enabled else "disabled",
                     "column_runtime": frozen_column_runtime,
                     "engine_options": frozen_engine_options,
@@ -420,7 +404,8 @@ def _run_ocr_impl(
                     "fixed_crop_rect": fixed_crop_rect,
                 },
                 implementation=project_manager.implementation_fingerprint(
-                    [source_root / "gui_pyside6.py", source_root / "core" / "artifact_pipeline.py"]
+                    [source_root / "gui_pyside6.py", source_root / "ui" / "ocr" / "run_controller.py",
+                     source_root / "core" / "artifact_pipeline.py"]
                 ),
             )
             ocr_project_cache_context = {
@@ -465,6 +450,7 @@ def _run_ocr_impl(
             ),
             "ocr_mode": ocr_mode_snapshot,
             "ruby_preservation": ruby_preserve_enabled,
+            "findtext_body_evidence": findtext_body_enabled,
             "ruby_scan_mode": ruby_scan_mode_snapshot if ruby_preserve_enabled else "disabled",
             "column_split": bool(frozen_column_runtime.get("column_isolation_mode"))
                 if multi_role_enabled else bool(self._column_split_check.isChecked()),
@@ -741,6 +727,8 @@ def _run_ocr_impl(
                     else {"columns": list(rects or []), "glyphs": []}
                 )
                 preview_payload["page_ordinal"] = int(page_ordinal or 0)
+                if list(engine_ids) == ["screen_ai"] and not use_column_mask:
+                    preview_payload["screenai_throttle"] = True
                 if isinstance(preview_payload, dict) and preview_payload.pop(
                     "build_glyphs", False
                 ):
@@ -896,7 +884,7 @@ def _run_ocr_impl(
                 except Exception as exc:
                     signals.log.emit(f"⚠️ OCR 断点状态保存失败：{exc}")
 
-            if ruby_preserve_enabled:
+            if ruby_preserve_enabled and not findtext_body_enabled:
                 # Start model construction immediately after the OCR worker is
                 # alive.  This daemon prewarm overlaps the expensive CoreML /
                 # ONNX startup with ordinary page OCR instead of making the Ruby
@@ -959,6 +947,7 @@ def _run_ocr_impl(
                     # does not alter OCR prose, confidence, layout or provenance.
                     from adapters.findtext_centernet_ruby import strip_ruby_overlay
                     for doc in docs:
+                        doc.metadata.__dict__.pop("findtext_full_page_evidence", None)
                         strip_ruby_overlay(
                             doc, strip_candidate_geometry=True, strip_logs=True
                         )
@@ -993,6 +982,7 @@ def _run_ocr_impl(
                         progress_callback=ruby_progress,
                         scan_mode=ruby_scan_mode_snapshot,
                         candidate_root=shared_column_prepare_dir,
+                        body_evidence=findtext_body_enabled,
                     )
                 finally:
                     performance_trace.add_duration(
@@ -1105,14 +1095,10 @@ def _run_ocr_impl(
             # Two independent PyTorch/MPS recognizers running together on
             # one Apple GPU usually thrash unified memory and are slower than
             # serial full batches. Keep true heterogeneous pairs parallel.
-            mps_heavy_engines = {"hayai_ocr", "manga_48px", "paddle_ocr"}
+            mps_heavy_engines = {"manga_48px", "paddle_ocr"}
 
             def is_gpu_heavy_engine(engine_id: str) -> bool:
                 key = str(engine_id or "").strip().lower()
-                if key == "hayai_ocr":
-                    hayai_opts = frozen_engine_options.get("hayai_ocr", {})
-                    if str(hayai_opts.get("device") or "auto").strip().lower() == "cpu":
-                        return False
                 return key in mps_heavy_engines
 
             parallel_first_runtime = bool(parallel_first_enabled)
@@ -1267,7 +1253,7 @@ def _run_ocr_impl(
                                         )
                     return callback
 
-                def make_common_kwargs(model_index: int):
+                def make_common_kwargs(model_index: int, *, column_transport=None):
                     # Fixed-region crops are byte-identical for every model.
                     # Model 1 writes them once; later models reuse the same
                     # run-local files instead of decoding/re-encoding every page.
@@ -1276,7 +1262,7 @@ def _run_ocr_impl(
                         # model 1; later models update progress/logs without
                         # repeating expensive high-resolution preview I/O.
                         preview_path = image_path if model_index == 0 else None
-                        if not use_column_mask:
+                        if not (use_column_mask if column_transport is None else column_transport):
                             engine_label = self._engine_label(engine_ids[model_index])
                             emit_overall_progress(
                                 progress_estimator.update_phase(
@@ -1333,13 +1319,7 @@ def _run_ocr_impl(
                     key = str(engine_id or "").strip().lower()
                     opts = frozen_engine_options.get(key, {})
                     if key == "hayai_ocr":
-                        backend = str(opts.get("backend") or "torch").strip().lower()
-                        device = str(opts.get("device") or "auto").strip().lower()
-                        if backend == "litert" or device == "cpu":
-                            return "cpu_model"
-                        if device == "cuda":
-                            return "cuda_model"
-                        return "mps_model"
+                        return "onnx_model"
                     if key == "paddle_ocr":
                         pipeline = str(opts.get("pipeline") or "ocr").strip().lower()
                         vl_backend = str(opts.get("vl_backend") or "auto").strip().lower()
@@ -1350,6 +1330,8 @@ def _run_ocr_impl(
                         return "cpu_model"
                     if key == "manga_48px":
                         return "mps_model"
+                    if key == "screen_ai":
+                        return "cpu_model"
                     if key == "ndlocr_lite":
                         return "onnx_model"
                     if key in {"apple_vision", "macocr", "mac_ocr", "macos_ocr"}:
@@ -1384,21 +1366,11 @@ def _run_ocr_impl(
                     effective_ndlocr_page_mode = str(
                         ndlocr_page_mode_override or ndlocr_page_mode or "hybrid"
                     ).strip().lower()
-                    # NDLOCR page-role remains a genuine one-call-per-page
-                    # primary pass, but it runs through the shared-column
-                    # adapter so page blocks inherit immutable physical IDs
-                    # and hybrid mode can selectively re-read only unstable
-                    # columns. Other page engines still receive raw pages.
-                    ndl_page_role = bool(
-                        role == "page"
-                        and str(engine_id).strip().lower() == "ndlocr_lite"
-                    )
-                    if ndl_page_role and effective_ndlocr_page_mode == "column":
-                        effective_ndlocr_page_mode = "hybrid"
+                    # Page roles read the original selected region. Never send them
+                    # through common column masking or the NDL hybrid reassembly.
                     role_use_column_mask = bool(
                         use_column_mask if role == "auto"
                         else role in {"column", "sentence", "review"}
-                        or ndl_page_role
                     )
                     if role in {"column", "page"}:
                         model_sentence_reocr = False
@@ -1578,7 +1550,7 @@ def _run_ocr_impl(
                                     "role": declared_role,
                                     "input_role": role,
                                     "role_schema": MULTI_OCR_ROLE_SCHEMA,
-                                    "scheduler_contract": "role4-model-profiles-v2-independent-slots",
+                                    "scheduler_contract": "role5-independent-native-page-v38",
                                     "transport_profile": str(engine_profile.transport_profile),
                                     "resource_class": str(engine_profile.resource_class),
                                     "use_column_mask": bool(role_use_column_mask),
@@ -1650,7 +1622,7 @@ def _run_ocr_impl(
                     ), performance_trace.stage(model_stage):
                         document = self._run_engine_document(
                         engine_id,
-                        common_kwargs=make_common_kwargs(model_index),
+                        common_kwargs=make_common_kwargs(model_index, column_transport=role_use_column_mask),
                         use_column_mask=role_use_column_mask,
                         phase_callback=on_column_phase if role_use_column_mask else None,
                         # Keep column and sentence review assets under the
@@ -1710,7 +1682,7 @@ def _run_ocr_impl(
                                     "transport_profile": str(engine_profile.transport_profile),
                                     "input_role": str(role),
                                     "model_slot_index": int(model_index),
-                                    "scheduler_contract": "role4-model-profiles-v2-independent-slots",
+                                    "scheduler_contract": "role5-independent-native-page-v38",
                                 }, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
                                 if ocr_project_cache_context.get("project_path") else ""
                             ),
@@ -1759,7 +1731,7 @@ def _run_ocr_impl(
                         document.metadata.__dict__["multi_ocr_transport_profile"] = engine_profile.transport_profile
                         document.metadata.__dict__["multi_ocr_resource_class"] = engine_profile.resource_class
                         document.metadata.__dict__["multi_ocr_role_schema"] = MULTI_OCR_ROLE_SCHEMA
-                        document.metadata.__dict__["multi_ocr_scheduler_contract"] = "role4-model-profiles-v2-independent-slots"
+                        document.metadata.__dict__["multi_ocr_scheduler_contract"] = "role5-independent-native-page-v38"
                     except Exception:
                         pass
 
@@ -1864,7 +1836,7 @@ def _run_ocr_impl(
                         metadata_dict = getattr(getattr(document, "metadata", None), "__dict__", {}) or {}
                         source_engine = str(getattr(getattr(document, "metadata", None), "source_engine", "") or "")
                         page_has_shared_columns = bool(
-                            role == "page"
+                            role in {"page", "page2", "page3"}
                             and (metadata_dict.get("column_ocr") or source_engine.startswith("masked_column_ocr:"))
                         )
                         if role in {"column", "sentence"} or page_has_shared_columns:
@@ -1878,15 +1850,15 @@ def _run_ocr_impl(
                         return document
 
                     main_docs_by_role: dict[str, object] = {}
-                    raw_page_document = None
+                    raw_page_documents = {}
                     canonical_seed_doc = None
 
                     def commit_main_role_result(role: str, engine_id: str, current):
                         """Normalize one completed main-role result without re-running OCR."""
-                        nonlocal raw_page_document, canonical_seed_doc
+                        nonlocal canonical_seed_doc
                         if current is None:
                             return
-                        if role == "page":
+                        if role in {"page", "page2", "page3"}:
                             meta = getattr(getattr(current, "metadata", None), "__dict__", {}) or {}
                             source_engine = str(getattr(getattr(current, "metadata", None), "source_engine", "") or "")
                             already_shared = bool(
@@ -1896,12 +1868,13 @@ def _run_ocr_impl(
                             # NDLOCR page-role hybrid already performs one true
                             # full-page pass and routes it onto shared columns;
                             # do not throw away that lineage and realign by text.
-                            raw_page_document = None if already_shared else current
+                            if not already_shared:
+                                raw_page_documents[role] = current
                         current = normalize_main_document(role, current)
                         if current is None:
                             return
                         main_docs_by_role[role] = current
-                        if role in {"page", "column", "sentence"} and canonical_seed_doc is None:
+                        if role in {"page", "page2", "page3", "column", "sentence"} and canonical_seed_doc is None:
                             seed = seed_from_document(current)
                             if seed:
                                 canonical_seed_doc = current
@@ -2014,52 +1987,6 @@ def _run_ocr_impl(
                                 role, engine_id, run_main_role(role, engine_id)
                             )
 
-                    # If no column result exists, the page role itself must
-                    # provide canonical sentence structure for page-only or
-                    # page+sentence runs.  Do this exactly once, after bootstrap,
-                    # so page+column never pays for an intermediate projection
-                    # that would immediately be replaced by column canonical rows.
-                    if (
-                        raw_page_document is not None
-                        and multi_structure_cache is not None
-                    ):
-                        try:
-                            from engine.multi_ocr_structure_prewarm import (
-                                page_document_to_shared_sentences,
-                            )
-                            page_structured, page_structure_stats = page_document_to_shared_sentences(
-                                raw_page_document,
-                                multi_structure_cache,
-                                max_columns=column_reflow_max,
-                                cancel_check=cancel_event.is_set,
-                            )
-                            page_structured = normalize_main_document("page", page_structured)
-                            main_docs_by_role["page"] = page_structured
-                            raw_page_document = None
-                            performance_trace.set_gauge(
-                                "multi_ocr.page_projection_pages",
-                                int(page_structure_stats.pages),
-                            )
-                            performance_trace.set_gauge(
-                                "multi_ocr.page_projection_sentences",
-                                int(page_structure_stats.sentences),
-                            )
-                            signals.log.emit(
-                                "🧭 整页 OCR→共享列→整句："
-                                f"{page_structure_stats.pages} 页 / "
-                                f"{page_structure_stats.columns} 列 / "
-                                f"{page_structure_stats.sentences} 句；"
-                                f"Ruby侧框过滤 {getattr(page_structure_stats, 'ruby_filtered_blocks', 0)}；"
-                                f"栏外坐标块丢弃 {getattr(page_structure_stats, 'outside_geometry_blocks', 0)}；"
-                                "OCR 调用 +0。"
-                            )
-                        except InterruptedError:
-                            raise
-                        except Exception as exc:
-                            signals.log.emit(
-                                f"⚠️ 整页结果映射共享结构失败，改用句级兜底：{exc}"
-                            )
-
                     # Prefer the column role as the structural sentence seed
                     # when it exists: its per-column terminal evidence is the
                     # most direct representation of the shared physical
@@ -2100,49 +2027,22 @@ def _run_ocr_impl(
                             + ("\n" + "\n".join(failure_lines) if failure_lines else "")
                         )
 
-                    canonical_doc = (
-                        main_docs_by_role.get("column")
-                        or main_docs_by_role.get("sentence")
-                        or main_docs_by_role.get("page")
-                    )
-                    # Full-page recognition count is unchanged: one real OCR
-                    # call per page.  If another main role provides the final
-                    # canonical sentence boundaries, align the already-read
-                    # page evidence to those rows.  Otherwise the prewarmed
-                    # geometry projection above is itself the canonical page
-                    # sentence document.  None of these branches re-run OCR.
-                    if (
-                        raw_page_document is not None
-                        and canonical_doc is not None
-                        and (main_docs_by_role.get("column") is not None
-                             or main_docs_by_role.get("sentence") is not None)
-                    ):
-                        projected, stats = project_page_document_to_sentences(
-                            raw_page_document,
-                            canonical_doc,
-                            page_label=role_display("page", self._engine_label(multi_role_plan.page)),
-                        )
-                        main_docs_by_role["page"] = projected
-                        signals.log.emit(
-                            f"🧭 整页→canonical 单句投影：{stats.rows} 句；"
-                            f"空候选 {stats.empty_rows}；"
-                            f"共享列锚定 {stats.column_anchored_rows} 句；OCR 调用 +0。"
-                        )
-                    elif main_docs_by_role.get("page") is not None:
-                        page_doc = main_docs_by_role["page"]
-                        has_shared_ids = any(
-                            bool((block.metadata or {}).get("source_column_ids"))
-                            for block in getattr(page_doc, "blocks", [])
-                        )
-                        if has_shared_ids:
-                            canonical_doc = page_doc
-                        else:
-                            projected, stats = canonicalize_page_document_sentences(page_doc)
-                            main_docs_by_role["page"] = projected
-                            canonical_doc = projected
-                            signals.log.emit(
-                                f"🧭 仅整页主模型→单句整理：{stats.rows} 句；未增加 OCR 调用。"
+                    canonical_doc = main_docs_by_role.get("column") or main_docs_by_role.get("sentence")
+                    if canonical_doc is not None:
+                        for page_role, raw_doc in raw_page_documents.items():
+                            projected, stats = project_page_document_to_sentences(
+                                raw_doc, canonical_doc,
+                                page_label=role_display(page_role, self._engine_label(getattr(multi_role_plan, page_role))),
+                                cancel_check=cancel_event.is_set,
                             )
+                            main_docs_by_role[page_role] = projected
+                            signals.log.emit(f"🧭 {page_role} 整页→单句：{stats.rows} 句；空候选 {stats.empty_rows}；OCR 调用 +0。")
+                    else:
+                        # Without a column backbone, retain raw pages for text alignment.
+                        # Never discard native text solely because it has no physical ID.
+                        for page_role, raw_doc in raw_page_documents.items():
+                            main_docs_by_role[page_role], _ = canonicalize_page_document_sentences(raw_doc)
+                        canonical_doc = next(iter(main_docs_by_role.values()))
 
                     documents = []
                     labels = []
@@ -2186,6 +2086,7 @@ def _run_ocr_impl(
                         main_docs_by_role.get("column")
                         or main_docs_by_role.get("sentence")
                         or main_docs_by_role.get("page")
+                        or canonical_doc
                     )
                     # Persist enough evidence-routing telemetry to audit a
                     # later workspace/decision bundle without replaying logs.
@@ -2195,7 +2096,7 @@ def _run_ocr_impl(
 
                     for review_role, review_engine in multi_role_plan.review_roles:
                         raise_if_cancelled()
-                        historical_conflicts = [row for row in comparison.rows if row.is_conflict]
+                        historical_conflicts = [row for row in comparison.rows if row.is_conflict or row.requires_rejection_review]
                         # 48px AR is intentionally a *bounded* reviewer, not a
                         # third full-book OCR. On the real 269-page project an
                         # unbounded disagreement pass tried 2,147 columns and
@@ -2205,12 +2106,12 @@ def _run_ocr_impl(
                         # is exported with its sentence image for AI/human
                         # adjudication.
                         conflict_rows, budget_ids, column_budget = _bounded_review_rows(
-                            historical_conflicts, review_engine
+                            historical_conflicts, review_engine, policy=os.environ.get("NOVEL_FORMATTER_REVIEW_POLICY", "publication")
                         )
                         deferred_to_ai = max(0, len(historical_conflicts) - len(conflict_rows))
                         if historical_conflicts:
                             signals.log.emit(
-                                f"⚡ 分歧复核快速策略：{deferred_to_ai} 个分歧直接保留给 AI/人工；"
+                                f"⚡ 分歧复核（{os.environ.get('NOVEL_FORMATTER_REVIEW_POLICY', 'publication')}）：{deferred_to_ai} 个分歧直接保留给 AI/人工；"
                                 f"第三 OCR 仅补读 {len(conflict_rows)} 个最高风险句 / "
                                 f"{len(budget_ids)} 个物理列（预算 {column_budget} 列）。"
                             )
@@ -2223,8 +2124,8 @@ def _run_ocr_impl(
                         if not conflict_rows:
                             signals.log.emit(
                                 f"⏭ {role_display(review_role, self._engine_label(review_engine))} 已跳过："
-                                f"{len(historical_conflicts)} 个分歧句已经拥有至少 3 份独立证据且出现重复候选；"
-                                "保留分歧给 AI/人工，不再无意义叠加本地 OCR。"
+                                f"{len(historical_conflicts)} 个分歧句未选出可执行的复核列（可能缺少物理列锚点、证据筛选或预算限制）；"
+                                "保留分歧给 AI/人工；不代表已有三模型独立识别。"
                             )
                             continue
                         if canonical_for_reviews is None:
@@ -2321,6 +2222,13 @@ def _run_ocr_impl(
                                 f"新增独立证据 {independent_review_rows} 句；"
                                 f"仍有 {remaining} 个真正分歧句。"
                             )
+
+                    # Display/export in configured slot order, not completion order.
+                    # Review may be absent when no target pixels were read.
+                    slot_order = {role: index for index, (role, _) in enumerate(multi_role_plan.selected_roles)}
+                    ordered = sorted(zip(roles, engines, labels, documents), key=lambda item: slot_order[item[0]])
+                    roles, engines, labels, documents = (list(values) for values in zip(*ordered))
+                    comparison = compare_ocr_documents(documents, labels)
 
                     # Targeted alternate-input confirmation.  Only rows
                     # that already have a strict majority among independent
@@ -2517,7 +2425,7 @@ def _run_ocr_impl(
                     signals.log.emit(f"🔀 {comparison.summary}")
                     signals.log.emit(
                         "📌 分工式多模型：OCR 对比仍统一按 canonical 单句；"
-                        "第三主槽为全列主模型，完整读取共享物理列；"
+                        "整页主槽直接读取选定原图区域；"
                         "分歧复核模型只重读残余冲突物理列。"
                     )
                     emit_overall_progress(progress_estimator.complete(label="分工式多模型 OCR 完成"))
@@ -2525,6 +2433,7 @@ def _run_ocr_impl(
                         "\n".join(row.texts[index] for row in comparison.rows)
                         for index in range(len(documents))
                     ]
+                    raise_if_cancelled()
                     finish_project_checkpoint("ok")
                     signals.finished.emit({
                         "multi_ocr": True,
@@ -3304,7 +3213,7 @@ def _run_ocr_impl(
                         )
                     if ruby_preserve_enabled:
                         signals.log.emit(
-                            f"  findtextCenterNet（Ruby）：{ruby_seconds:.2f}s"
+                            f"  findtextCenterNet（{'正文＋Ruby' if findtext_body_enabled else 'Ruby'}）：{ruby_seconds:.2f}s"
                         )
                     else:
                         signals.log.emit("  findtextCenterNet（Ruby）：未启用")

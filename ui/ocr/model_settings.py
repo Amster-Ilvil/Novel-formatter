@@ -437,10 +437,10 @@ def build_ocr_model_settings(tab, top_row, ocr_adapters):
     multi_layout = QVBoxLayout(self._multi_ocr_widget)
     multi_layout.setContentsMargins(10, 8, 10, 8)
     multi_layout.setSpacing(5)
-    self._multi_ocr_check = QCheckBox("多模型 OCR（角色分工 · 4 模型）")
+    self._multi_ocr_check = QCheckBox("多模型 OCR（角色分工 · 5 模型）")
     self._multi_ocr_check.setToolTip(
-        "开启后，上方单模型选择会锁定且不参与本次运行。四个槽位分别定义证据粒度："
-        "逐列主模型 / 整页主模型 / 全列主模型 / 分歧复核模型。同一个 OCR 模型只能占用一个角色；"
+        "开启后，上方单模型选择会锁定且不参与本次运行。五个槽位分别定义证据粒度："
+        "全列主模型 / 整页主模型 / 分歧复核 / 可选整页 1 / 可选整页 2。同一个 OCR 模型只能占用一个角色；"
         "同模型分歧确认由内部定向重试完成，不重复占用槽位。每个角色仍拥有独立的输入粒度、缓存身份与证据来源。"
         "共享 page/column/sentence 几何，"
         "最终送入识别器的像素 transport 由角色与模型专用 Profile 共同决定。"
@@ -448,7 +448,7 @@ def build_ocr_model_settings(tab, top_row, ocr_adapters):
     multi_layout.addWidget(self._multi_ocr_check)
 
     self._multi_ocr_speed_note = QLabel(
-        "✓ 角色实验：Hayai 逐列 · NDL 整页 · 48px 可全列 · Hayai/48px 可仅复核分歧"
+        "Hayai 全列 · NDL 原图整页 · 48px 分歧复核 · 可选 ScreenAI"
     )
     self._multi_ocr_speed_note.setStyleSheet(
         "color:#5B6B80;font-size:10px;background:#F7F8FA;border:1px solid #E2E5E9;"
@@ -456,7 +456,7 @@ def build_ocr_model_settings(tab, top_row, ocr_adapters):
     )
     self._multi_ocr_speed_note.setToolTip(
         "同一页面与物理列身份由共享几何保证；不同 OCR 可使用整页或模型优化后的单列输入图像。"
-        "第三主模型槽完整读取全部物理列；分歧复核槽只读取残余冲突列，可直接比较全列识别与按需复核的时间和质量。"
+        "第三槽默认复核仍需独立证据的分歧列，不执行全列；第四、第五槽默认空，可选独立整页引擎。"
     )
     multi_layout.addWidget(self._multi_ocr_speed_note)
 
@@ -479,16 +479,17 @@ def build_ocr_model_settings(tab, top_row, ocr_adapters):
     self._multi_local_retry_check.setVisible(False)
     multi_layout.addWidget(self._multi_local_retry_check)
 
-    from core.multi_ocr_roles import ROLE_LABELS, ROLE_ORDER
+    from core.multi_ocr_roles import ROLE_LABELS, VISIBLE_ROLE_ORDER, OPTIONAL_PAGE_ENGINES
     self._multi_role_combos = {}
     self._multi_model_combos = []  # compatibility alias for older plugins/tests
-    for role_index, role in enumerate(ROLE_ORDER):
+    for role_index, role in enumerate(VISIBLE_ROLE_ORDER):
         row = QHBoxLayout()
         ui_role_label = {
-            "column": "逐列主模型",
-            "page": "整页主模型",
-            "sentence": "全列主模型",
-            "review1": "分歧复核模型",
+            "column": "1 全列主模型",
+            "page": "2 整页主模型",
+            "review1": "3 分歧复核",
+            "page2": "4 可选整页",
+            "page3": "5 可选整页",
         }.get(role, ROLE_LABELS[role])
         label = QLabel(ui_role_label)
         label.setMinimumWidth(82)
@@ -497,6 +498,8 @@ def build_ocr_model_settings(tab, top_row, ocr_adapters):
         combo = NoWheelComboBox()
         combo.addItem("未选择", "")
         for engine_id, engine_name, _badge, _color, _desc, enabled in ocr_adapters:
+            if role in {"page2", "page3"} and engine_id not in OPTIONAL_PAGE_ENGINES:
+                continue
             if enabled and adapter_available_on_current_platform(engine_id):
                 combo.addItem(engine_name, engine_id)
         configure_combo(combo)
@@ -505,24 +508,17 @@ def build_ocr_model_settings(tab, top_row, ocr_adapters):
         combo.currentIndexChanged.connect(self._on_multi_ocr_role_changed)
         row.addWidget(combo, 1)
         multi_layout.addLayout(row)
-        # New runs expose exactly one disagreement-review model.  review2/3
-        # stay in the schema solely so older workspaces remain recoverable.
-        if role in {"review2", "review3"}:
-            label.setVisible(False)
-            combo.setVisible(False)
         self._multi_role_combos[role] = combo
         self._multi_model_combos.append(combo)
 
-    # Backwards attribute aliases.  Their meaning is now role based rather
-    # than positional model voting: model1..3 = first-column/page/full-column,
-    # model4..6 = disagreement review 1..3.  The third slot keeps the historical
-    # ``sentence`` persistence key only for workspace compatibility.
+    # Visible aliases follow the new five-slot order. Old role keys remain
+    # readable for historical OCR evidence, not for launching hidden roles.
     self._multi_model1_combo = self._multi_role_combos["column"]
     self._multi_model2_combo = self._multi_role_combos["page"]
-    self._multi_model3_combo = self._multi_role_combos["sentence"]
-    self._multi_model4_combo = self._multi_role_combos["review1"]
-    self._multi_model5_combo = self._multi_role_combos["review2"]
-    self._multi_model6_combo = self._multi_role_combos["review3"]
+    self._multi_model3_combo = self._multi_role_combos["review1"]
+    self._multi_model4_combo = self._multi_role_combos["page2"]
+    self._multi_model5_combo = self._multi_role_combos["page3"]
+    self._multi_model6_combo = None
 
     # Legacy compatibility controls remain as hidden state only.  The new
     # role scheduler always performs disagreement-review early exit, so the
@@ -763,7 +759,7 @@ def build_ocr_model_settings(tab, top_row, ocr_adapters):
     hy_backend_lbl.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
     hy_backend_row.addWidget(hy_backend_lbl)
     self._hayai_backend_combo = NoWheelComboBox()
-    self._hayai_backend_combo.addItem("v2.7 Supernova（推荐 · PyTorch / Transformers 5）", "supernova")
+    self._hayai_backend_combo.addItem("v2.7 Supernova · ONNX INT8", "onnx_int8")
     self._hayai_backend_combo.currentIndexChanged.connect(self._update_hayai_option_state)
     hy_backend_row.addWidget(self._hayai_backend_combo, 1)
     hyv.addLayout(hy_backend_row)
@@ -773,17 +769,15 @@ def build_ocr_model_settings(tab, top_row, ocr_adapters):
     hy_device_lbl.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
     hy_device_row.addWidget(hy_device_lbl)
     self._hayai_device_combo = NoWheelComboBox()
-    self._hayai_device_combo.addItem("自动（CUDA → MPS → CPU）", "auto")
-    self._hayai_device_combo.addItem("CUDA", "cuda")
-    self._hayai_device_combo.addItem("Apple MPS", "mps")
-    self._hayai_device_combo.addItem("CPU", "cpu")
+    self._hayai_device_combo.addItem("CPU · ONNX Runtime INT8", "cpu")
     hy_device_row.addWidget(self._hayai_device_combo, 1)
     hyv.addLayout(hy_device_row)
 
     hy_hint = QLabel(
-        "Hayai 只负责已经分离的文字 crop，不做整页文字检测。Novel Formatter 会复用固定正文框、"
+        "Hayai 只负责已经分离的文字 crop，不做整页文字检测。当前使用 v2.7 Supernova ONNX INT8（CPU）。"
+        "Novel Formatter 会复用固定正文框、"
         "右→左物理列、Ruby 清理、共享 crop 与多模型融合；每段默认约 24 字。"
-        "v2.7 采用 Transformers 5 环境与 256 patches；旧配置自动迁移至 v2.7。"
+        "旧 PyTorch 配置自动迁移至 ONNX INT8。"
     )
     hy_hint.setWordWrap(True)
     hy_hint.setStyleSheet(f"color: #5F7189; font-size: 10px;")
@@ -957,15 +951,20 @@ def build_ocr_model_settings(tab, top_row, ocr_adapters):
     # v8-compatible OCR input is the hidden default.  The normal UI does
     # not expose internal profile names; only explicit advanced changes
     # create a custom preprocessing contract.
-    self._preserve_ruby_check = QCheckBox("保留原文 Ruby（findtextCenterNet）")
+    self._preserve_ruby_check = QCheckBox("保留原文 Ruby（新版 ONNX）")
     self._preserve_ruby_check.setChecked(False)
     self._preserve_ruby_check.setToolTip(
-        "默认关闭，因此不会下载模型、不会增加 OCR 时间。开启后普通 OCR 仍只识别分列正文，"
+        "默认关闭，因此不会下载模型、不会增加 OCR 时间。启用后仅使用新版 ONNX（c1061f171e11），不回退旧版。普通 OCR 仍只识别分列正文，"
         "并强制从其临时列图中排除 Ruby；只有 findtextCenterNet 单独读取原始页面提取 "
-        "rubybase ↔ 振假名关系。两条证据通道完全独立，findtextCenterNet 不参与正文多数票或字符融合。"
+        "rubybase ↔ 振假名关系。仅保留 Ruby 时不输出第四正文；下方第四正文模式会共用同一次整页推理。"
     )
     self._preserve_ruby_check.toggled.connect(self._on_preserve_ruby_toggled)
     cov.addWidget(self._preserve_ruby_check)
+    self._findtext_body_check = QCheckBox("findtextCenterNet 第四正文模型（整页＋自动 Ruby，较慢）")
+    self._findtext_body_check.setToolTip("开启后自动启用 Ruby，整页只识别一次，同时保留正文、单字框和 Ruby 分类。第四来源进入全卷 AI 证据，不增加本地投票。默认关闭。")
+    self._findtext_body_check.setChecked(False)
+    self._findtext_body_check.toggled.connect(self._on_findtext_body_toggled)
+    cov.addWidget(self._findtext_body_check)
 
     ruby_scan_row = QHBoxLayout()
     ruby_scan_lbl = QLabel("Ruby 扫描范围")

@@ -46,6 +46,36 @@ def japanese_ratio(text: str) -> float:
     return count / max(1, len(value))
 
 
+def _adaptive_ink_threshold(image: Image.Image, enabled: bool) -> int:
+    """Use local contrast for geometry only; original OCR pixels are preserved.
+
+    Faint/uncertain scans keep the historical threshold. Isolated high-contrast
+    scans use their own paper estimate rather than a universal near-white cutoff.
+    """
+    if not enabled:
+        return 242
+    import cv2
+    import numpy as np
+    gray = np.asarray(image.convert('L'))
+    paper = float(np.percentile(gray, 85))
+    otsu, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY+cv2.THRESH_OTSU)
+    if paper-otsu < 40:
+        return 242
+    threshold = int(min(242, max(otsu+22, paper-24)))
+    if threshold >= 242 or not np.any(gray < threshold):
+        return 242
+    # A sizeable independent pale mark may be a real glyph. Keep the legacy
+    # geometry rather than silently trimming it. Only discard unsupported weak
+    # paper texture, and do not change the original image itself.
+    weak = (gray < 242).astype('uint8')
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(weak, 8)
+    strong = set(np.unique(lab[gray < threshold]))
+    area_floor = max(5, round(image.width**2 * .006))
+    if any(i not in strong and int(stats[i,4]) >= area_floor for i in range(1,n)):
+        return 242
+    return threshold
+
+
 def _ink_bbox(image: Image.Image, threshold: int = 242) -> tuple[int, int, int, int] | None:
     gray = ImageOps.grayscale(image)
     try:
@@ -82,8 +112,10 @@ def _split_column_image(
     estimated_chars: int = 0,
     max_aspect: float = 7.2,
     max_chars: int = 12,
+    adaptive_ink: bool = False,
 ) -> list[OcrCropSegment]:
-    bbox = _ink_bbox(image)
+    threshold = _adaptive_ink_threshold(image, adaptive_ink)
+    bbox = _ink_bbox(image, threshold)
     if bbox is None:
         return []
     left, top, right, bottom = bbox
@@ -94,7 +126,7 @@ def _split_column_image(
     crop_right = min(image.width, right + margin_x)
     base = image.crop((crop_left, top, crop_right, bottom)).convert("RGB")
     try:
-        projection = _horizontal_projection(base)
+        projection = _horizontal_projection(base, threshold)
         total_height = base.height
         import math
         count_by_aspect = max(1, math.ceil(total_height / max(96.0, base.width * max_aspect)))
@@ -131,7 +163,7 @@ def _split_column_image(
                 continue
             region = base.crop((0, seg_top, base.width, seg_bottom)).convert("RGB")
             try:
-                segment_bbox = _ink_bbox(region)
+                segment_bbox = _ink_bbox(region, threshold)
                 if segment_bbox is None:
                     continue
                 sl, st, sr, sb = segment_bbox
@@ -171,13 +203,14 @@ def prepare_vertical_ocr_segments(
     already_isolated: bool = False,
     estimate_isolated_chars: bool = False,
     physical_column_boxes: tuple[tuple[int, int, int, int], ...] = (),
+    adaptive_ink: bool = False,
 ) -> tuple[list[OcrCropSegment], int]:
     """Create short, unrotated vertical chunks in Japanese reading order."""
     output_dir.mkdir(parents=True, exist_ok=True)
     with Image.open(image_path) as source:
         image = ImageOps.exif_transpose(source).convert("RGB")
     try:
-        bbox = _ink_bbox(image)
+        bbox = _ink_bbox(image, _adaptive_ink_threshold(image, adaptive_ink and already_isolated and not physical_column_boxes))
         if bbox is None:
             return [], 0
 
@@ -192,7 +225,7 @@ def prepare_vertical_ocr_segments(
                     raise ValueError("Physical column box is outside the retry image")
                 column_image = image.crop((left, top, right, bottom))
                 try:
-                    column_bbox = _ink_bbox(column_image)
+                    column_bbox = _ink_bbox(column_image, _adaptive_ink_threshold(column_image, adaptive_ink))
                     estimated_chars = 0
                     if column_bbox and estimate_isolated_chars:
                         l, t, r, b = column_bbox
@@ -200,7 +233,7 @@ def prepare_vertical_ocr_segments(
                     segments.extend(_split_column_image(
                         column_image, output_dir=output_dir, stem=stem,
                         column_index=column_index, estimated_chars=estimated_chars,
-                        max_aspect=max_aspect, max_chars=max_chars,
+                        max_aspect=max_aspect, max_chars=max_chars, adaptive_ink=adaptive_ink,
                     ))
                 finally:
                     column_image.close()
@@ -219,7 +252,7 @@ def prepare_vertical_ocr_segments(
                 column_index=0,
                 estimated_chars=estimated_chars,
                 max_aspect=max_aspect,
-                max_chars=max_chars,
+                max_chars=max_chars, adaptive_ink=adaptive_ink,
             )
             return segments, 1 if segments else 0
 

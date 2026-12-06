@@ -3,15 +3,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable, Mapping
 
-MAIN_ROLE_ORDER = ("column", "page", "sentence")
+PAGE_ROLES = ("page", "page2", "page3")
+VISIBLE_ROLE_ORDER = ("column", "page", "review1", "page2", "page3")
+DEFAULT_ROLE_PLAN = {"column": "hayai_ocr", "page": "ndlocr_lite", "review1": "manga_48px", "page2": "", "page3": ""}
+OPTIONAL_PAGE_ENGINES = frozenset({"screen_ai"})
+MAIN_ROLE_ORDER = ("column", "page", "sentence", "page2", "page3")
 REVIEW_ROLE_ORDER = ("review1", "review2", "review3")
 ROLE_ORDER = MAIN_ROLE_ORDER + REVIEW_ROLE_ORDER
-MULTI_OCR_ROLE_SCHEMA = 2
+MULTI_OCR_ROLE_SCHEMA = 4
 MULTI_OCR_SLOT_SCHEMA = 3
 # Explicit-role schema 1 remains readable for safe upgrade/recovery.  Schema 0
 # (old unlabeled multi-model sessions) is still rejected because model order alone
 # is not enough to prove evidence granularity.
-SUPPORTED_MULTI_OCR_ROLE_SCHEMAS = frozenset({1, MULTI_OCR_ROLE_SCHEMA, MULTI_OCR_SLOT_SCHEMA})
+SUPPORTED_MULTI_OCR_ROLE_SCHEMAS = frozenset({1, 2, MULTI_OCR_ROLE_SCHEMA, MULTI_OCR_SLOT_SCHEMA})
 LEGACY_SENTENCE_REFLOW_TRANSPORT_VERSION = "48px-horizontal-sentence-reflow-v1"
 ROLE_LABELS = {
     "column": "逐列主模型",
@@ -19,7 +23,9 @@ ROLE_LABELS = {
     # Compatibility key: historical workspaces store the third main slot as
     # ``sentence``. Phase27 redefines that slot as a second full-column pass.
     "sentence": "全列主模型",
-    "review1": "分歧复核 1",
+    "review1": "分歧复核",
+    "page2": "可选整页 1",
+    "page3": "可选整页 2",
     "review2": "分歧复核 2",
     "review3": "分歧复核 3",
 }
@@ -33,6 +39,8 @@ class MultiOcrRolePlan:
     review1: str = ""
     review2: str = ""
     review3: str = ""
+    page2: str = ""
+    page3: str = ""
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, object] | None) -> "MultiOcrRolePlan":
@@ -55,6 +63,9 @@ class MultiOcrRolePlan:
 
     @property
     def selected_roles(self) -> tuple[tuple[str, str], ...]:
+        if self.page2 or self.page3:
+            order = VISIBLE_ROLE_ORDER + ("sentence", "review2", "review3")
+            return tuple((role, getattr(self, role)) for role in order if getattr(self, role))
         return self.main_roles + self.review_roles
 
     @property
@@ -110,6 +121,12 @@ class MultiOcrRolePlan:
             invalid = [engine for engine in self.selected_engines if engine not in allowed]
             if invalid:
                 issues.append("当前 OCR 模式不支持：" + "、".join(dict.fromkeys(invalid)))
+        for role in ("page2", "page3"):
+            engine = getattr(self, role)
+            if engine and engine not in OPTIONAL_PAGE_ENGINES:
+                issues.append(f"{ROLE_LABELS[role]}仅支持 ScreenAI。")
+        if (self.page2 or self.page3) and len(self.selected_roles) > 5:
+            issues.append("新版五槽配置最多运行五个模型。")
         return tuple(issues)
 
 
@@ -123,6 +140,8 @@ def runtime_input_role(role: str, engine_id: str = "") -> str:
     """
     normalized = str(role or "").strip().lower()
     engine = str(engine_id or "").strip().lower()
+    if normalized in PAGE_ROLES:
+        return "page"
     if normalized in REVIEW_ROLE_ORDER:
         return "column"
     if normalized == "sentence":

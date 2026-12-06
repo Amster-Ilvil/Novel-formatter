@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 from typing import Iterator
 
-from adapters.runtime_env import ensure_venv, persistent_venv_dir
+from adapters.runtime_env import ensure_venv
 from adapters.ocr_prefetch import accelerator_prefetch_enabled, iter_prefetched_windows, windowed
 from adapters.vertical_crop_segments import (
     OcrCropSegment,
@@ -29,26 +29,22 @@ from adapters.vertical_crop_segments import (
     prepare_vertical_ocr_segments,
 )
 from utils.apple_silicon_runtime import (
-    is_m6,
     recommended_cpu_threads,
     recommended_hayai_batch,
     recommended_hayai_segment_chars,
-    torch_worker_env,
 )
 
 ROOT = Path(__file__).parent.parent
-SUPERNOVA_VENV_DIR = persistent_venv_dir("hayai-ocr-v2.7-supernova")
-SUPERNOVA_MODEL = "JustANormalTinkerer/hayai-ocr-v2.7-supernova"
-SUPERNOVA_REVISION = "517bdeeb64b68c08939e12f7211e99943c1e1640"
-SUPERNOVA_RUNTIME_VERSION = f"v2.7-supernova@{SUPERNOVA_REVISION}"
+HAYAI_ONNX_MODEL_DIR = ROOT / ".ocr-runtimes" / "hayai-supernova-onnx-int8"
+HAYAI_ONNX_REVISION = "22f62c732573c18a5d8cc4c19fd6caab8e93178b"
+SUPERNOVA_RUNTIME_VERSION = f"v2.7-supernova-onnx-int8@{HAYAI_ONNX_REVISION}"
 WORKER_SCRIPT = Path(__file__).parent / "hayai_ocr_worker.py"
-SUPERNOVA_TORCH_MAX_NUM_PATCHES = 256
-SUPERNOVA_M6_TORCH_PACKAGE = os.environ.get("NOVEL_FORMATTER_HAYAI_TORCH_PACKAGE", "torch>=2.14,<2.15")
+HAYAI_ONNX_MAX_NUM_PATCHES = 256
 
 
 def _normalise_backend(value: str | None) -> str:
-    # Legacy saved backend values migrate to the supported v2.7 model.
-    return "supernova"
+    # Legacy saved Torch values migrate to the locally installed INT8 ONNX backend.
+    return "onnx_int8"
 
 
 def _safe_int(value, default: int, *, minimum: int, maximum: int) -> int:
@@ -67,52 +63,42 @@ def _safe_float(value, default: float, *, minimum: float, maximum: float) -> flo
     return max(minimum, min(maximum, parsed))
 
 
-def _resolved_model_cache(backend: str = "supernova") -> Path:
-    """Reuse a complete official v2.7 cache, never inspect old Hayai models."""
-    from adapters.ocr_runtime_catalog import (
-        _hayai_cache_roots, _hayai_repo_candidates, _hf_repo_dir,
-        _supernova_cache_complete, _supernova_siglip_config_complete,
+def _resolved_model_cache(backend: str = "onnx_int8") -> Path:
+    del backend
+    override = os.environ.get("NOVEL_FORMATTER_HAYAI_ONNX_DIR", "").strip()
+    return Path(override).expanduser() if override else HAYAI_ONNX_MODEL_DIR
+
+
+def _onnx_assets_ready() -> bool:
+    required = (
+        "inference_onnx.py", "hayai_onnx_config.json", "pos_embedding.npy",
+        "tokenizer.json", "hayai_prefill_int8.onnx", "hayai_decode_int8.onnx",
     )
-    model = _supernova_model_location()
-    local_model = Path(model).expanduser()
-    if local_model.is_dir():
-        return local_model.parent
-    repo_dir = _hf_repo_dir(model)
-    for root in _hayai_cache_roots():
-        if (any(_supernova_cache_complete(path, revision=SUPERNOVA_REVISION)
-                for path in _hayai_repo_candidates(root, repo_dir))
-                and _supernova_siglip_config_complete(root)):
-            return root
-    override = os.environ.get("NOVEL_FORMATTER_HAYAI_OCR_CACHE_DIR", "").strip()
-    return Path(override).expanduser() if override else ROOT / ".model-cache" / "hayai-supernova"
+    model_dir = _resolved_model_cache()
+    try:
+        manifest = json.loads((model_dir / "MODEL_MANIFEST.json").read_text(encoding="utf-8"))
+        listed = {str(item.get("file") or ""): item for item in manifest.get("files", [])}
+        for name in required:
+            item = listed.get(name)
+            path = model_dir / name
+            if not item or not path.is_file() or path.stat().st_size != int(item.get("size_bytes") or -1):
+                return False
+        return True
+    except Exception:
+        return False
 
 
-def _supernova_model_location() -> str:
-    """Only the official upstream repo or a local folder is permitted."""
-    model = os.environ.get("NOVEL_FORMATTER_HAYAI_SUPERNOVA_MODEL", SUPERNOVA_MODEL).strip() or SUPERNOVA_MODEL
-    if model != SUPERNOVA_MODEL and not Path(model).expanduser().is_dir():
-        raise ValueError("Supernova 模型来源必须是官方仓库或显式本地目录，拒绝未知远端代码：" + model)
-    return model
+def _project_onnx_python() -> Path:
+    return ROOT / ".venv-ndlocr-lite" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
-def _project_supernova_python() -> Path:
-    return ROOT / ".venv-hayai-supernova" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-
-
-def _probe_supernova_runtime(python: Path) -> bool:
+def _probe_onnx_runtime(python: Path) -> bool:
     if not python.is_file():
         return False
     marker = (
         "import sys; assert (3,10) <= sys.version_info[:2] <= (3,14); "
-        "import torch; from PIL import Image; from transformers import AutoModel, AutoProcessor; "
-        "from importlib.metadata import version; "
-        "assert 5 <= int(version('transformers').split('.')[0]) < 6"
+        "import onnxruntime, numpy, tokenizers; from PIL import Image"
     )
-    # Runtime imports determine CPU availability; device selection checks MPS separately.
-    # Do not mistake a Rosetta x86_64 interpreter for a working Apple MPS runtime.
-    from adapters.runtime_env import _host_is_apple_silicon
-    if _host_is_apple_silicon():
-        marker += "; import platform; assert platform.machine().lower() in ('arm64','aarch64')"
     try:
         return subprocess.run(
             [str(python), "-c", marker], capture_output=True, timeout=60,
@@ -122,134 +108,58 @@ def _probe_supernova_runtime(python: Path) -> bool:
         return False
 
 
-def _supernova_effective_python() -> tuple[Path | None, str]:
-    """Side-effect-free, fail-closed runtime selection for the v5 model."""
-    explicit = os.environ.get("NOVEL_FORMATTER_HAYAI_SUPERNOVA_PYTHON", "").strip()
+def _onnx_effective_python() -> tuple[Path | None, str]:
+    """Select the shared ONNX OCR environment without creating or downloading one."""
+    explicit = (os.environ.get("NOVEL_FORMATTER_HAYAI_ONNX_PYTHON", "").strip()
+                or os.environ.get("NOVEL_FORMATTER_HAYAI_SUPERNOVA_PYTHON", "").strip())
     if explicit:
         path = Path(explicit).expanduser()
-        return (path, "explicit") if _probe_supernova_runtime(path) else (None, "invalid-explicit")
-    project = _project_supernova_python()
-    if _probe_supernova_runtime(project):
+        return (path, "explicit") if _probe_onnx_runtime(path) else (None, "invalid-explicit")
+    project = _project_onnx_python()
+    if _probe_onnx_runtime(project):
         return project, "project"
-    private = SUPERNOVA_VENV_DIR / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    if _probe_supernova_runtime(private):
-        return private, "private"
-    # Avoid treating an unrelated system installation as a managed OCR runtime.
+    # Hayai ONNX shares NDLOCR's ONNX environment; this avoids keeping a second
+    # Transformers/PyTorch environment beside the same project's OCR runtimes.
     return None, ""
 
 
-def _setup_supernova_venv(*, verbose: bool = True) -> Path:
-    _supernova_model_location()  # Reject unapproved custom model URLs before installs.
-    python, source = _supernova_effective_python()
+def _setup_onnx_venv(*, verbose: bool = True) -> Path:
+    if not _onnx_assets_ready():
+        raise RuntimeError(f"Hayai v2.7 ONNX INT8 模型文件不完整：{_resolved_model_cache()}")
+    python, source = _onnx_effective_python()
     if python is not None:
         if verbose:
-            print(f"[Hayai v2.7] reuse {source} runtime: {python}", flush=True)
+            print(f"[Hayai v2.7 ONNX INT8] reuse {source} runtime: {python}", flush=True)
         return python
     if source == "invalid-explicit":
-        raise RuntimeError("Hayai v2.7 显式 Python 环境不可用；拒绝自动切换或安装")
-    if _offline_runtime_requested():
-        raise RuntimeError("Hayai v2.7 离线模式缺少可用 Transformers 5 独立环境；拒绝自动安装")
-    packages = ["torch>=2.2", "transformers>=5,<6", "accelerate", "Pillow", "safetensors", "huggingface_hub"]
-    if is_m6():
-        packages[0] = SUPERNOVA_M6_TORCH_PACKAGE
+        raise RuntimeError("Hayai ONNX 指定的 Python 环境不可用")
+    from adapters.ndlocr_lite_adapter import VENV_DIR
     return ensure_venv(
-        SUPERNOVA_VENV_DIR, label="Hayai OCR v2.7 Supernova / Transformers 5",
-        marker_code=(
-            "import torch; from transformers import AutoModel, AutoProcessor; "
-            "from importlib.metadata import version; "
-            "assert 5 <= int(version('transformers').split('.')[0]) < 6"
-        ), packages=packages, verbose=verbose, min_minor=10, max_minor=14,
+        VENV_DIR, label="NDLOCR-Lite 2.0 / Hayai ONNX INT8",
+        marker_code="import onnxruntime, numpy, tokenizers; from PIL import Image",
+        packages=["onnxruntime>=1.23,<2", "numpy>=2.0", "Pillow", "tokenizers"],
+        verbose=verbose, min_minor=10, max_minor=14,
     )
 
 
-def _offline_runtime_requested() -> bool:
-    """One policy for dependency installation and Hugging Face worker access.
-
-    PIP_NO_INDEX is treated as an explicit no-network request for the OCR
-    component, even if the caller forgot to set the other offline flags.
-    """
-    yes = {"1", "true", "yes", "on"}
-    no = {"0", "false", "no", "off"}
-    return any(
-        os.environ.get(name, "").strip().lower() in yes
-        for name in ("NOVEL_FORMATTER_OCR_OFFLINE", "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "PIP_NO_INDEX")
-    ) or os.environ.get("NOVEL_FORMATTER_MODEL_AUTO_DOWNLOAD", "").strip().lower() in no
+def setup_venv(*, verbose: bool = True, backend: str = "onnx_int8") -> Path:
+    """Old saved backend options migrate to the local INT8 ONNX runtime."""
+    return _setup_onnx_venv(verbose=verbose)
 
 
-def setup_venv(*, verbose: bool = True, backend: str = "supernova") -> Path:
-    """Old saved backend options migrate to Supernova without old installs."""
-    return _setup_supernova_venv(verbose=verbose)
-
-
-def _offline_cache_ready(backend: str) -> bool:
-    component_id = "hayai_ocr_supernova"
-    try:
-        from adapters.ocr_runtime_catalog import (
-            _environment_installed, _model_cache_ready, _read_ready_payload,
-            _state_marker_ready, mark_runtime_ready,
-        )
-        # The successful-run marker suppresses the GUI install prompt, but only
-        # force HF offline mode when a fresh static scan can still see reusable
-        # assets.  If the user manually deleted/moved the cache, allow upstream
-        # to repair/download instead of trapping the worker in offline mode.
-        cache_ready = bool(_model_cache_ready(component_id)[0])
-        if _state_marker_ready(component_id) and cache_ready:
-            return True
-
-        # Older column pipelines could overwrite a versioned v2.7 marker with
-        # bare {ready:true}. Migrate only after independently verifying the
-        # current Transformers 5 runtime and complete Supernova cache.
-        # This lets an already-good installation become offline immediately
-        # after upgrade without weakening the no-silent-download contract.
-        payload = _read_ready_payload(component_id) or {}
-        legacy_marker = bool(payload.get("ready")) and not str(payload.get("version") or "").strip()
-        environment_ok = bool(_environment_installed(component_id, deep=False)[0]) if legacy_marker else False
-        if legacy_marker and environment_ok and cache_ready:
-            normalized_backend = "supernova"
-            mark_runtime_ready(
-                component_id,
-                backend=normalized_backend,
-                version=SUPERNOVA_RUNTIME_VERSION,
-                cache_root=str(_resolved_model_cache(normalized_backend)),
-                verified_stage="legacy_ready_marker_migrated",
-            )
-            return True
-        return False
-    except Exception:
-        return False
-
-
-def _worker_env(backend: str = "supernova") -> dict[str, str]:
-    """Configure the sole supported v2.7 worker and its verified HF cache."""
-    env = torch_worker_env(os.environ.copy())
-    cache = _resolved_model_cache()
-    cache.mkdir(parents=True, exist_ok=True)
-    from adapters.ocr_runtime_catalog import (
-        _hayai_repo_candidates, _hf_repo_dir, _supernova_cache_complete,
-    )
-    model_repo = _hf_repo_dir(SUPERNOVA_MODEL)
-    verified_snapshot = next((path for path in _hayai_repo_candidates(cache, model_repo)
-                              if _supernova_cache_complete(path, revision=SUPERNOVA_REVISION)), None)
-    # Reuse the verified cache namespace (hub/ or transformers/) containing
-    # the actual snapshot. Pinning a different empty namespace makes an offline
-    # installation look missing to Hugging Face even though readiness passed.
-    hub_cache = verified_snapshot.parent if verified_snapshot else cache / "hub"
-    env["HF_HOME"] = str(cache)
-    env["HF_HUB_CACHE"] = str(hub_cache)
-    env["HUGGINGFACE_HUB_CACHE"] = str(hub_cache)
-    env["TRANSFORMERS_CACHE"] = str(hub_cache)
+def _worker_env(backend: str = "onnx_int8") -> dict[str, str]:
+    """Configure CPU ONNX inference with bounded, reproducible thread use."""
+    del backend
+    env = os.environ.copy()
+    env["NOVEL_FORMATTER_HAYAI_ONNX_DIR"] = str(_resolved_model_cache())
+    env["ORT_LOG_SEVERITY_LEVEL"] = "3"
+    env["NOVEL_FORMATTER_HAYAI_OFFLINE_ACTIVE"] = "1"
     env.setdefault("TOKENIZERS_PARALLELISM", "false")
-    env.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     env.setdefault("NOVEL_FORMATTER_HAYAI_OCR_BATCH", str(recommended_hayai_batch()))
     env.setdefault("NOVEL_FORMATTER_HAYAI_OCR_THREADS", str(recommended_cpu_threads()))
-    explicit = str(env.get("NOVEL_FORMATTER_HAYAI_SUPERNOVA_MODEL") or "").strip()
-    is_local = bool(explicit and Path(explicit).expanduser().is_dir())
-    if _offline_runtime_requested():
-        env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
-                   PIP_NO_INDEX="1", NOVEL_FORMATTER_HAYAI_OFFLINE_ACTIVE="1")
-    elif _offline_cache_ready("supernova") or is_local:
-        env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
-                   NOVEL_FORMATTER_HAYAI_OFFLINE_ACTIVE="1")
+    env.setdefault("OMP_NUM_THREADS", str(recommended_cpu_threads()))
+    env.setdefault("OPENBLAS_NUM_THREADS", str(recommended_cpu_threads()))
+    env.setdefault("MKL_NUM_THREADS", str(recommended_cpu_threads()))
     return env
 
 
@@ -306,22 +216,16 @@ class HayaiOcrSession:
         # footprint makes every later batch look like memory pressure.  Real OOM
         # protection remains in the worker and can still reduce effective_batch.
         self._startup_segment_batch = max(1, recommended_hayai_batch())
-        self._batch_was_explicit = "NOVEL_FORMATTER_HAYAI_OCR_BATCH" in os.environ
 
     def __enter__(self):
         python = setup_venv(verbose=self.verbose, backend=self.backend)
-        # v2.7 always uses non-quantized Supernova weights; old profile
-        # quantization values are deliberately ignored during migration.
-        self.requested_quantize = "none"
-        device = str(self.options.get("device") or "auto").strip().lower()
-        if device not in {"auto", "cpu", "cuda", "mps"}:
-            device = "auto"
+        self.requested_quantize = "int8"
         max_new_tokens = _safe_int(self.options.get("max_new_tokens"), 128, minimum=32, maximum=192)
         cmd = [
-            str(python), str(WORKER_SCRIPT), "--stream", "--backend", "supernova",
-            "--device", device,
+            str(python), str(WORKER_SCRIPT), "--stream", "--backend", "onnx_int8",
+            "--device", "cpu",
             "--max-new-tokens", str(max_new_tokens),
-            "--max-num-patches", str(SUPERNOVA_TORCH_MAX_NUM_PATCHES),
+            "--max-num-patches", str(HAYAI_ONNX_MAX_NUM_PATCHES),
         ]
         from adapters.subprocess_watchdog import LinePump, isolated_process_kwargs
         worker_env = _worker_env(self.backend)
@@ -334,9 +238,9 @@ class HayaiOcrSession:
             pass
         if callable(self.load_progress_callback):
             if worker_env.get("NOVEL_FORMATTER_HAYAI_OFFLINE_ACTIVE") == "1":
-                self.load_progress_callback("model", 0, 1, "Hayai 本地缓存已完整验证 · 强制离线加载")
+                self.load_progress_callback("model", 0, 1, "Hayai v2.7 ONNX INT8 本地权重已验证")
             else:
-                self.load_progress_callback("model", 0, 1, "Hayai 缓存未通过离线锁定条件 · 允许上游解析/修复缓存")
+                self.load_progress_callback("model", 0, 1, "检查 Hayai v2.7 ONNX INT8 权重")
         self.proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -367,12 +271,7 @@ class HayaiOcrSession:
             raise RuntimeError(str(ready.get("error") or "Hayai OCR worker 未就绪"))
         self.device = str(ready.get("device") or "")
         self.backend = _normalise_backend(ready.get("backend") or self.backend)
-        # Match the proven fast pre-regression MPS operating point unless the
-        # user explicitly overrides it.  A lower pre-load recommendation is
-        # retained; worker-side OOM backoff can still lower it further.
-        if "mps" in self.device.lower() and not self._batch_was_explicit:
-            self._startup_segment_batch = min(self._startup_segment_batch, 8)
-        self.effective_quantize = str(ready.get("effective_quantize") or ready.get("quantize") or "none")
+        self.effective_quantize = str(ready.get("effective_quantize") or ready.get("quantize") or "int8")
         self.startup_warning = str(ready.get("warning") or "").strip()
         if self.startup_warning and self.verbose:
             print(f"[Hayai OCR] {self.startup_warning}")
@@ -417,26 +316,10 @@ class HayaiOcrSession:
             phase = str(status.get("status") or "").strip()
             labels = {
                 "startup": "Hayai worker 启动",
-                "import_torch": "导入 PyTorch",
-                "resolve_device": "检测 CUDA/MPS/CPU",
-                "import_hayai": "导入 Hayai/Transformers",
-                "device_resolved": "Hayai 推理设备已解析",
-                "load_model": "解析本地缓存并加载 Hayai 权重",
-                "load_model_unquantized_retry": "量化回退后重新加载 Hayai 权重",
-                "configure_runtime": "配置推理运行时",
-                "model_loading": "加载 Hayai 模型",
+                "import_onnx": "加载 ONNX Runtime",
+                "load_model": "加载 Hayai v2.7 ONNX INT8 权重",
             }
             label = labels.get(phase, phase or "Hayai 启动")
-            if phase == "device_resolved":
-                effective = str(status.get("effective_device") or "cpu").upper()
-                torch_version = str(status.get("torch_version") or "未知")
-                mps = "可用" if status.get("mps_available") else ("已编译但不可用" if status.get("mps_built") else "未编译")
-                offline = "离线" if status.get("offline_mode") else "在线解析允许"
-                machine = str(status.get("machine") or "").strip()
-                probe = str(status.get("mps_probe_detail") or "").strip()
-                arch = f" · Python {machine}" if machine else ""
-                probe_note = f" · {probe}" if probe and not status.get("mps_available") else ""
-                label = f"Hayai 设备：{effective} · PyTorch {torch_version}{arch} · MPS {mps}{probe_note} · {offline}"
             suffix = f" · 已等待 {elapsed} 秒" if elapsed > 0 else ""
             self.load_progress_callback("model", 0, 1, f"{label}{suffix}")
 
@@ -465,9 +348,7 @@ class HayaiOcrSession:
             except Exception as exc:
                 raise RuntimeError(f"Hayai OCR worker 返回无效 JSON: {line[:300]} ({exc})") from exc
             if isinstance(data, dict) and data.get("status") in {
-                "startup", "import_torch", "resolve_device", "device_resolved", "import_hayai",
-                "load_model", "load_model_unquantized_retry", "configure_runtime",
-                "model_loading", "recognition",
+                "startup", "import_onnx", "load_model", "recognition",
             }:
                 if callable(status_callback):
                     status_callback(data)
@@ -495,8 +376,6 @@ class HayaiOcrSession:
             source_window = int(os.environ.get("NOVEL_FORMATTER_HAYAI_OCR_SOURCE_WINDOW", "24") or 24)
         except ValueError:
             source_window = 24
-        if "mps" in self.device.lower() and "NOVEL_FORMATTER_HAYAI_OCR_SOURCE_WINDOW" not in os.environ:
-            source_window = max(24, recommended_hayai_segment_chars())
         source_window = max(2, min(48, source_window))
         default_batch = self._startup_segment_batch
         try:
@@ -551,6 +430,7 @@ class HayaiOcrSession:
                                 physical_column_boxes=item_meta.get("physical_column_boxes") or (),
                                 max_chars=max_chars,
                                 max_aspect=max_aspect,
+                                adaptive_ink=True,
                             )
                         error = "" if segments else "Hayai OCR 输入区域没有检测到印刷文字"
                     except Exception as exc:

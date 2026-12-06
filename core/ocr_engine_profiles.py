@@ -7,7 +7,9 @@ contains only stable capability/transport facts so GUI, cache and adapters can
 agree without hard-coding engine names in several places.
 """
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, replace
+from core.model_native_column_input import HAYAI_NATIVE, MANGA_NATIVE
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +33,8 @@ class OcrEngineProfile:
 # scheduler may still place an engine in column/page/sentence/review, but the
 # final recognizer pixels remain engine-specific rather than slot-specific.
 _PROFILES: dict[str, OcrEngineProfile] = {
+    "screen_ai": OcrEngineProfile("screen_ai", "screenai-native-context-v1", "column", "context", "cpu_model",
+        0.75, 0.55, 20, 24, notes="Local ScreenAI native geometry; opt-in, no automatic Ruby removal."),
     "ndlocr_lite": OcrEngineProfile(
         "ndlocr_lite", "ndl-page-projection-v1", "page", "context", "onnx_model",
         0.60, 0.35, 14, 10,
@@ -73,13 +77,13 @@ _PROFILES: dict[str, OcrEngineProfile] = {
         notes="Gemini reads only locally detected and masked physical columns; no page scan.",
     ),
     "hayai_ocr": OcrEngineProfile(
-        "hayai_ocr", "hayai-tight-native-v2", "column", "compact", "mps_model",
+        "hayai_ocr", HAYAI_NATIVE, "column", "compact", "mps_model",
         0.36, 0.22, 10, 8,
         min_canvas_width_ratio=1.85, min_canvas_height_ratio=4.50,
         notes="Tight isolated ink plus blank paper context; never reintroduce neighbouring glyphs.",
     ),
     "manga_48px": OcrEngineProfile(
-        "manga_48px", "48px-line-native-v2", "column", "line", "mps_model",
+        "manga_48px", MANGA_NATIVE, "column", "line", "mps_model",
         0.24, 0.16, 8, 6,
         min_canvas_height_ratio=3.50,
         notes="Tight source column with blank end-context; recognizer performs rotate/48px normalization.",
@@ -96,8 +100,15 @@ _DEFAULT = OcrEngineProfile(
 )
 
 
+_LEGACY_NATIVE_IDS = {"hayai_ocr": "hayai-tight-native-v2", "manga_48px": "48px-line-native-v2"}
+
+
 def get_ocr_engine_profile(engine_id: str) -> OcrEngineProfile:
     key = str(engine_id or "").strip().lower()
+    # The real-book A/B test found a possible Hayai omission on a normal column.
+    # Keep the validated previous default until the candidate clears wider tests.
+    if key in _LEGACY_NATIVE_IDS and os.environ.get("NOVEL_FORMATTER_MODEL_NATIVE_INPUT", "0") != "1":
+        return replace(_PROFILES[key], transport_profile=_LEGACY_NATIVE_IDS[key])
     return _PROFILES.get(key, OcrEngineProfile(
         key or _DEFAULT.engine_id,
         _DEFAULT.transport_profile,
@@ -120,6 +131,10 @@ def get_ocr_transport_profile(transport_profile: str) -> OcrEngineProfile | None
     key = str(transport_profile or "").strip()
     if not key:
         return None
+    # Historical review/cache descriptors remain reconstructible.
+    legacy = {"hayai-tight-native-v2": "hayai_ocr", "48px-line-native-v2": "manga_48px"}
+    if key in legacy:
+        return replace(_PROFILES[legacy[key]], transport_profile=key)
     seen: set[str] = set()
     for profile in _PROFILES.values():
         if profile.transport_profile in seen:

@@ -39,6 +39,7 @@ class OcrRunPreflight:
     fixed_crop_rect: tuple[float, float, float, float] | None
     narrow_single_column_batch: bool
     issue: OcrPreflightIssue | None = None
+    findtext_body_enabled: bool = False
 
     @property
     def role_index(self) -> dict[str, int]:
@@ -89,6 +90,11 @@ def build_run_preflight(tab) -> OcrRunPreflight:
     if ruby_scan_mode not in {"smart_roi", "full_page"}:
         ruby_scan_mode = "smart_roi"
 
+    findtext_body_enabled = bool(profile.allow_column_pipeline and getattr(getattr(tab, "_findtext_body_check", None), "isChecked", lambda: False)())
+    if findtext_body_enabled:
+        ruby_preserve_enabled = True
+        ruby_scan_mode = "full_page"
+
     multi_role_enabled = bool(
         hasattr(tab, "_multi_ocr_check") and tab._multi_ocr_check.isChecked()
     )
@@ -127,7 +133,7 @@ def build_run_preflight(tab) -> OcrRunPreflight:
         unsupported_roles = [
             (role, engine_id)
             for role, engine_id in multi_role_plan.selected_roles
-            if role != "page" and engine_id not in SUPPORTED_RECOGNIZERS
+            if role not in {"page", "page2", "page3"} and engine_id not in SUPPORTED_RECOGNIZERS
         ]
         if unsupported_roles:
             from core.multi_ocr_roles import ROLE_LABELS
@@ -171,7 +177,7 @@ def build_run_preflight(tab) -> OcrRunPreflight:
     if multi_role_plan is not None:
         columnish_engines = {
             engine for role, engine in multi_role_plan.selected_roles
-            if role != "page" and engine
+            if role not in {"page", "page2", "page3"} and engine
         }
     else:
         columnish_engines = set(engine_ids)
@@ -188,6 +194,7 @@ def build_run_preflight(tab) -> OcrRunPreflight:
         # Sample only a handful of image headers; never scan every input on the
         # GUI thread.  Narrow manually-cropped sources already define the body.
         narrow_single_column_batch = bool(tab._sampled_narrow_single_column_batch(inputs))
+
 
     fixed_crop_required = bool(
         physical_column_required
@@ -208,6 +215,8 @@ def build_run_preflight(tab) -> OcrRunPreflight:
     # Preserve the original launch precedence: an empty runnable queue is
     # always reported as the input error, even if stale UI settings would also
     # fail a later engine/crop validation.
+    if findtext_body_enabled and not multi_role_enabled and issue is None:
+        issue = OcrPreflightIssue("第四正文模型需要多模型模式", "请启用多模型 OCR；仅保留 Ruby 时请关闭第四正文模型。")
     if no_inputs:
         issue = OcrPreflightIssue("错误", "请先在页面管理中导入图片或 PDF")
 
@@ -218,6 +227,7 @@ def build_run_preflight(tab) -> OcrRunPreflight:
         ocr_profile=profile,
         ruby_preserve_enabled=ruby_preserve_enabled,
         ruby_scan_mode=ruby_scan_mode,
+        findtext_body_enabled=findtext_body_enabled,
         multi_role_enabled=multi_role_enabled,
         multi_local_retry_enabled=multi_local_retry_enabled,
         multi_smart_router_enabled=multi_smart_router_enabled,

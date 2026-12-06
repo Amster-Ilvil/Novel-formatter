@@ -161,6 +161,7 @@ class ProjectWorkspaceDashboard(QWidget):
         project_menu.addSeparator()
         project_menu.addAction("选择工作区", self._page_manager._choose_workspace_root)
         project_menu.addAction("打开工作区", self._page_manager._open_workspace_root)
+        project_menu.addAction("系列与字形库", self._open_glyph_series)
         project_menu_btn.setMenu(project_menu)
         hero_row.addWidget(project_menu_btn, 0, Qt.AlignVCenter)
         hero_layout.addLayout(hero_row)
@@ -316,6 +317,11 @@ class ProjectWorkspaceDashboard(QWidget):
             return
         if not self._refresh_timer.isActive():
             self._refresh_timer.start()
+
+    def _open_glyph_series(self):
+        from ui.glyph_series_dialog import GlyphSeriesDialog
+        GlyphSeriesDialog(self._manager, self).exec()
+        self.refresh()
 
     def refresh(self) -> None:
         """Force an immediate user-requested refresh."""

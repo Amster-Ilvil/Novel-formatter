@@ -372,7 +372,7 @@ def install_main_dependencies(
         [
             str(python_executable),
             "-c",
-            "import PySide6, PIL, fitz, fontTools, docx, httpx; print('ready')",
+            "import PySide6, PIL, fitz, fontTools, docx, httpx, numba, llvmlite; print('ready')",
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

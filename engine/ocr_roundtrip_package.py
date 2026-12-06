@@ -541,6 +541,8 @@ def _document_role_metadata(document, model_index: int, label: str) -> dict:
     granularity = {
         "column": "column",
         "page": "page",
+        "page2": "page",
+        "page3": "page",
         "sentence": "column",
         "review1": "column_review",
         "review2": "column_review",
@@ -658,6 +660,7 @@ def _comparison_payload(comparison) -> dict:
     return {
         "labels": list(getattr(comparison, "labels", []) or []),
         "alignment_mode": str(getattr(comparison, "alignment_mode", "text_many_to_many") or "text_many_to_many"),
+        **({"native_geometry_audit": comparison.native_geometry_audit} if getattr(comparison, "native_geometry_audit", None) else {}),
         "exact_rows": int(getattr(comparison, "exact_rows", 0) or 0),
         "provisional_consensus_rows": int(getattr(comparison, "provisional_consensus_rows", 0) or 0),
         "conflict_rows": int(getattr(comparison, "conflict_rows", 0) or 0),
@@ -690,6 +693,7 @@ def export_multi_package(
     result_lines: Sequence[str] | None = None,
     delete_flags: Sequence[bool] | None = None,
     ruby_overlay_source: UnifiedDocument | dict | None = None,
+    glyph_review_evidence: dict | None = None,
 ) -> dict:
     docs = list(documents or [])
     if len(docs) < 2:
@@ -703,7 +707,7 @@ def export_multi_package(
         _document_role_metadata(doc, index, safe_labels[index])
         for index, doc in enumerate(docs)
     ]
-    allowed_roles = {"column", "page", "sentence", "review1", "review2", "review3"}
+    allowed_roles = {"column", "page", "sentence", "review1", "review2", "review3", "page2", "page3"}
     roles = [str(item.get("role", "") or "") for item in model_role_metadata]
     if any(int(item.get("role_schema", 0) or 0) not in SUPPORTED_MULTI_OCR_ROLE_SCHEMAS for item in model_role_metadata):
         supported = "/".join(str(value) for value in sorted(SUPPORTED_MULTI_OCR_ROLE_SCHEMAS))
@@ -725,7 +729,7 @@ def export_multi_package(
     ]
     from engine.multi_ocr_compare import physical_column_text_snapshot
     physical_snapshots: list[tuple[dict[str, str], str]] = [
-        physical_column_text_snapshot(doc) for doc in docs
+        physical_column_text_snapshot(doc, primary=docs[0] if getattr(comparison, "native_geometry_audit", {}).get("shared_column_geometry") else None) for doc in docs
     ]
     geometry_snapshots: list[dict[str, dict]] = [_column_geometry_snapshot(doc) for doc in docs]
     # Per-source evidence stays separate from accepted text and geometry.
@@ -847,6 +851,11 @@ def export_multi_package(
         "editable_count": len(items),
     })
     package["editable_structure_sha256"] = _editable_structure_hash(items)
+    if glyph_review_evidence is not None:
+        from engine.glyph_adjudication_evidence import SCHEMA as GLYPH_SCHEMA
+        if glyph_review_evidence.get("schema") != GLYPH_SCHEMA:
+            raise RoundtripPackageError("字形证据库格式不兼容。")
+        package["glyph_review_evidence"] = copy.deepcopy(glyph_review_evidence)
     return _seal_package(package)
 
 
@@ -955,7 +964,7 @@ def _validate_current_multi_contract(package: dict) -> None:
     roles = package.get("multi_ocr_model_roles")
     if not isinstance(roles, list) or not roles:
         raise RoundtripPackageError("当前多模型校对包缺少 multi_ocr_model_roles。")
-    allowed = {"column", "page", "sentence", "review1", "review2", "review3"}
+    allowed = {"column", "page", "sentence", "review1", "review2", "review3", "page2", "page3"}
     seen: set[str] = set()
     for expected_index, meta in enumerate(roles):
         if not isinstance(meta, dict):
@@ -1285,6 +1294,7 @@ def _comparison_from_package(package: dict):
         low_confidence_rows=int(comp_data.get("low_confidence_rows", 0) or 0),
         insertion_rows=int(comp_data.get("insertion_rows", 0) or 0),
         alignment_mode=str(comp_data.get("alignment_mode", "text_many_to_many") or "text_many_to_many"),
+        native_geometry_audit=dict(comp_data.get("native_geometry_audit") or {}),
         column_anchored_rows=int(comp_data.get("column_anchored_rows", 0) or 0),
         chapter_atomic_rows=int(comp_data.get("chapter_atomic_rows", 0) or 0),
         alignment_shift_repairs=int(comp_data.get("alignment_shift_repairs", 0) or 0),

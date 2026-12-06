@@ -142,12 +142,17 @@ def build_column_consensus(docs: Sequence[UnifiedDocument]) -> ColumnConsensusPl
 
     reliability_rows: list[list[str]] = []
     all_ids: list[str] = list(plan.ordered_ids)
+    seen_ids = set(all_ids)
     for _ordered, mapping in extracted[1:]:
         for column_id in mapping:
-            if column_id not in all_ids:
+            if column_id not in seen_ids:
+                seen_ids.add(column_id)
                 all_ids.append(column_id)
+    # ColumnValue is immutable; a missing column has the same empty evidence
+    # for every lookup. Keep the ordered list (including any primary repeats).
+    missing_value = ColumnValue("", 0.0)
     for column_id in all_ids:
-        reliability_rows.append([mapping.get(column_id, ColumnValue("", 0.0)).text for mapping in maps])
+        reliability_rows.append([mapping.get(column_id, missing_value).text for mapping in maps])
     reliabilities = estimate_model_reliability(reliability_rows, labels)
     # A selectively invoked additional model contains consensus-seeded blocks for
     # untouched columns.  Its low whole-book availability is intentional and
@@ -165,7 +170,7 @@ def build_column_consensus(docs: Sequence[UnifiedDocument]) -> ColumnConsensusPl
     plan.model_reliability = {label: value.as_dict() for label, value in reliabilities.items()}
 
     for column_id in plan.ordered_ids:
-        values = [mapping.get(column_id, ColumnValue("", 0.0, None)) for mapping in maps]
+        values = [mapping.get(column_id, missing_value) for mapping in maps]
         decision = decide_ensemble(
             [value.text for value in values],
             labels,
@@ -175,6 +180,21 @@ def build_column_consensus(docs: Sequence[UnifiedDocument]) -> ColumnConsensusPl
         )
         plan.decision_status[column_id] = decision.status
         plan.decision_confidence[column_id] = float(decision.confidence)
+        # Explicitly rejected independently executed columns are not a valid
+        # early consensus, even when all recognizers return the same marker.
+        # Exclude seeded/skipped columns from the rejection test.
+        independent_texts = [str(mapping[column_id].text or "").strip()
+                             for mapping in maps if column_id in mapping]
+        if independent_texts and all(not text or "□" in text or "�" in text
+                                     for text in independent_texts):
+            plan.decision_status[column_id] = "unresolved_rejection"
+            plan.decision_confidence[column_id] = 0.0
+            plan.chosen[column_id] = _best_value(values)
+            plan.support_count[column_id] = 0
+            plan.conflict_ids.add(column_id)
+            plan.unresolved_ids.add(column_id)
+            plan.verification_ids.add(column_id)
+            continue
         chosen_value = values[decision.chosen_index] if 0 <= decision.chosen_index < len(values) else _best_value(values)
         if not str(chosen_value.text or "").strip():
             chosen_value = _best_value(values)
