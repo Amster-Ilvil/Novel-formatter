@@ -4,7 +4,7 @@
 
 <h1 align="center">Novel Formatter</h1>
 
-<p align="center"></p>
+<p align="center">简体中文 | <a href="README.en.md">English</a> | <a href="README.ja.md">日本語</a></p>
 
 <p align="center">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%2F%20Intel-black?logo=apple">
