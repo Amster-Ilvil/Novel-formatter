@@ -3,20 +3,30 @@ an explicit previous digest. No reference text input, no implicit approval.
 The hash chain is an integrity check, not a signature or proof of visual truth.
 """
 from __future__ import annotations
-import argparse, collections, json, os, tempfile
+import argparse, collections, json, os, tempfile, hashlib
 from pathlib import Path
 if __package__:
-    from .review_roundtrip import sha,stable_sha,load_jsonl,dump_jsonl,check_page,apply_page
+    from .review_roundtrip import sha,stable_sha,iter_jsonl,load_jsonl,dump_jsonl,check_page,apply_page
 else:
-    from review_roundtrip import sha,stable_sha,load_jsonl,dump_jsonl,check_page,apply_page
+    from review_roundtrip import sha,stable_sha,iter_jsonl,load_jsonl,dump_jsonl,check_page,apply_page
 
 
 def load_workspace(root):
-    root=Path(root); m=json.loads((root/'manifest.json').read_text(encoding='utf-8')); data=(root/'pages.jsonl').read_bytes()
-    if sha(data)!=m['pages_jsonl_sha256']:raise ValueError('workspace hash mismatch')
-    pages=load_jsonl(root/'pages.jsonl'); idx={p['page']:p for p in pages}
-    if len(idx)!=len(pages) or len(pages)!=m['pages']:raise ValueError('page inventory mismatch')
-    return root,idx,sha((root/'manifest.json').read_bytes())
+    root = Path(root)
+    manifest = (root / 'manifest.json').read_bytes()
+    meta = json.loads(manifest.decode('utf-8'))
+    hasher = hashlib.sha256()
+    idx = {}
+    for page in iter_jsonl(root / 'pages.jsonl', hasher=hasher):
+        ident = page['page']
+        if ident in idx:
+            raise ValueError('page inventory mismatch')
+        idx[ident] = page
+    if hasher.hexdigest() != meta['pages_jsonl_sha256']:
+        raise ValueError('workspace hash mismatch')
+    if len(idx) != meta['pages']:
+        raise ValueError('page inventory mismatch')
+    return root, idx, sha(manifest)
 
 
 def validate_snapshot(p,d):
@@ -70,8 +80,8 @@ def atomic_json(path,data):
         if os.path.exists(tmp):os.unlink(tmp)
 
 
-def _append_unlocked(root,ledger_path,decisions_path,revisions=None):
-    root,idx,digest=load_workspace(root);data,latest=load_ledger(ledger_path,root,idx,digest);incoming=load_jsonl(decisions_path);revisions=revisions or {}
+def _append_unlocked(root,ledger_path,decisions_path,revisions=None,*,_workspace=None):
+    root,idx,digest=_workspace if _workspace is not None else load_workspace(root);data,latest=load_ledger(ledger_path,root,idx,digest);incoming=load_jsonl(decisions_path);revisions=revisions or {}
     if not incoming or len({d['page'] for d in incoming})!=len(incoming):raise ValueError('duplicate/empty incoming pages')
     pending=[];used={};identical=0
     for d in incoming:
@@ -91,7 +101,7 @@ def _append_unlocked(root,ledger_path,decisions_path,revisions=None):
     return {'accepted_pages':len(pending),'identical_skipped':identical,'events':len(data['events'])}
 
 
-def append(root,ledger_path,decisions_path,revisions=None):
+def append(root,ledger_path,decisions_path,revisions=None,*,_workspace=None):
     # Atomic single-writer lock. A crashed process can leave a lock; recovery is explicit.
     path=Path(ledger_path);path.parent.mkdir(parents=True,exist_ok=True)
     lock=path.with_name(path.name+'.lock')
@@ -99,12 +109,12 @@ def append(root,ledger_path,decisions_path,revisions=None):
     except FileExistsError as e:raise ValueError('ledger locked: verify no writer is running before removing a stale lock') from e
     try:
         os.write(fd,str(os.getpid()).encode());os.close(fd)
-        return _append_unlocked(root,ledger_path,decisions_path,revisions)
+        return _append_unlocked(root,ledger_path,decisions_path,revisions,_workspace=_workspace)
     finally:
         lock.unlink()
 
-def export(root,ledger_path,output):
-    root,idx,digest=load_workspace(root);data,latest=load_ledger(ledger_path,root,idx,digest);output=Path(output)
+def export(root,ledger_path,output,*,_workspace=None):
+    root,idx,digest=_workspace if _workspace is not None else load_workspace(root);data,latest=load_ledger(ledger_path,root,idx,digest);output=Path(output)
     if output.exists():raise ValueError('output already exists')
     out=[];structure=[];body_view=[];status=[]
     for page,p in idx.items():

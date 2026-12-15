@@ -11,6 +11,64 @@ def _ink_count(ink,box):
     return int(ink[y:b,x:r].sum())
 
 
+def _supported_empty_slot(center, anchors, width):
+    """Find a locally repeated pitch without requiring occupied adjacent slots."""
+    bands=sorted({(l+r)*.5 for l,_,r,_ in anchors},key=lambda x:abs(x-center))[:8]
+    if len(bands)<3:
+        return False
+    # An observed gap may span several empty slots. A pitch cannot be
+    # smaller than the type or so large that a Ruby-run alone fits it.
+    for i,a in enumerate(bands):
+        for b in bands[i+1:]:
+            for slots in range(1,5):
+                step=abs(a-b)/slots
+                if not 1.18*width<=step<=2.25*width:
+                    continue
+                if not .84*step<=abs(bands[0]-center)<=1.16*step:
+                    continue
+                support=[]
+                for x in bands:
+                    k=round((x-center)/step)
+                    if 1<=abs(k)<=5 and abs(x-center-k*step)<=.16*step:
+                        support.append(k)
+                seen=set(support)
+                # One actually occupied neighbour anchors the run. The next
+                # observations can sit beyond gaps or on the same side.
+                if len(seen)>=3 and any(abs(k)==1 for k in seen) and len(seen)==len(support):
+                    return True
+    return False
+
+
+def _body_rows(ink, box, width):
+    """Require dispersed, character-sized strokes, not a scan edge or note."""
+    x,y,r,b=box
+    if b-y<5.5*width:
+        return False
+    import cv2
+    small=ink[y:b,x:r].astype(np.uint8)
+    _,_,stats,centers=cv2.connectedComponentsWithStats(small,8)
+    heights=stats[:,3]; widths=stats[:,2]; areas=stats[:,4]
+    active=(heights>=.24*width)&(heights<=1.65*width)&(widths>=.23*width)&(areas>=.023*width**2)
+    active[0]=False
+    yy=sorted(float(c) for c in centers[active,1])
+    accepted=[]
+    for v in yy:
+        if not accepted or v-accepted[-1]>=.53*width:
+            accepted.append(v)
+    return len(accepted)>=6 and len({min(2,int(v*3/(b-y))) for v in accepted})==3
+
+
+def _native_edge_slack(box, width, gray, boxes):
+    """Only for new slots: retain a glyph edge within a tiny free side margin."""
+    x,y,r,b=box
+    pad=max(1,min(3,round(.05*width)))
+    left=max([x-pad,0]+[rr for l,t,rr,bb in boxes if rr<=x and t<b and bb>y])
+    right=min([r+pad,gray.shape[1]]+[l for l,t,rr,bb in boxes if l>=r and t<b and bb>y])
+    # Do not reveal an empty lane, nor grow the y interval of a proposed slot.
+    return (left if (gray[y:b,left:x]<130).any() else x,y,
+            right if (gray[y:b,r:right]<130).any() else r,b)
+
+
 def repair(gray, boxes, *, max_columns=80):
     """Return (replacement indices, native rectangles, diagnostic reason).
 
@@ -73,16 +131,17 @@ def repair(gray, boxes, *, max_columns=80):
     mass=sum(_ink_count(ink,b) for b in tracks)
     if ink.mean()<.018 and mass>=.76*body_total and mass>=.58*total and prior<.45*mass and len(tracks)<=12:
         return tuple(range(len(boxes))),tuple(tracks),'sparse_replace'
-    # Keep all existing columns for ordinary pages. Add only independently
-    # supported tracks that do not intersect any existing column rectangle.
-    if len(boxes)<4 or prior<.65*total:return (),(), 'uncertain_page'
+    # Whole-page coverage does not gate additive rescue of an empty slot.
+    # Replacing a pre-existing crop still needs the original conservative proof.
+    if len(boxes)<4:return (),(), 'uncertain_page'
     good=[b for b in boxes if .65*pitch<=b[2]-b[0]<=1.65*pitch and b[3]-b[1]>=4*pitch]
     if len(good)<3:return (),(), 'insufficient_existing_body'
+    body_width=float(np.median([r-l for l,_,r,_ in good]))
     added=[]; removed=[]
     for x,y,r,b in tracks:
         hits=[i for i,(xx,yy,rr,bb) in enumerate(boxes) if x<rr and r>xx and y<bb and b>yy]
         if hits:
-            if len(hits)!=1:continue
+            if len(hits)!=1 or prior<.65*total:continue
             i=hits[0];xx,yy,rr,bb=boxes[i]
             if i in removed or rr-xx>=.68*pitch:continue
             # A clipped narrow column may be replaced only when essentially
@@ -92,7 +151,9 @@ def repair(gray, boxes, *, max_columns=80):
             if not old or overlap<.985*old or new<1.55*old:continue
             if not any(j!=i and 1.16*pitch<=abs((x+r-q[0]-q[2])/2)<=2.10*pitch for j,q in enumerate(boxes) if q in good):continue
             removed.append(i);added.append((x,y,r,b));continue
-        if not any(1.16*pitch<=abs((x+r-xx-rr)/2)<=2.10*pitch for xx,yy,rr,bb in good):continue
-        added.append((x,y,r,b))
+        candidate=(x,y,r,b)
+        if not _supported_empty_slot((x+r)/2,good,body_width):continue
+        if not _body_rows(body,candidate,body_width):continue
+        added.append(_native_edge_slack(candidate,body_width,a,boxes))
     if added and len(boxes)-len(removed)+len(added)<=max_columns and len(added)<=4:return tuple(removed),tuple(added),'missing_tracks'
     return (),(), 'no_safe_change'

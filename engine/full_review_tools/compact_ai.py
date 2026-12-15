@@ -54,6 +54,11 @@ def compact_page(p,prior,digest):
         ret['rows'].append(x)
     for key,u in extras.items():
         x={'id':key,'box':u.get('crop_box_xyxy'),'reason':u.get('reason'),**evidence(u['observations'],u.get('crop_box_xyxy'))}
+        if 'manual_heading' in u:
+            item=copy.deepcopy(u['manual_heading'])
+            item['matching_row_ids']=[rids[r] for r in item['matching_row_ids']]
+            if item['after_row_id'] is not None:item['after_row_id']=rids[item['after_row_id']]
+            x['manual_heading']=item
         if u['review_id'] in oldu:x['prior']=clean(oldu[u['review_id']])
         ret['unassigned'].append(x)
     for key,g in groups.items():
@@ -106,6 +111,10 @@ def export(root,out,count=None,*,priority=False,glyph_groups=False):
     if not pages:raise ValueError('no pending pages')
     manifest={'schema':SCHEMA,'workspace_manifest_sha256':digest,'pages':[p['page'] for p in pages],'tickets':{p['page']:p['ticket'] for p in pages},'engines':json.loads((root/'manifest.json').read_text(encoding='utf-8')).get('engines',[]),'selection':'risk_priority' if priority else 'page_order','reference_included':False}
     # One full resolution original per page, not duplicated for every row.
+    instructions=''
+    if any('manual_heading' in u for p in pages for u in p['unassigned']):
+        from engine.manual_chapter_headings import INSTRUCTIONS
+        instructions=INSTRUCTIONS
     payload=''.join(map(line,pages));manifest['compact_sha256']=sha(payload.encode())
     sidefiles={}
     if glyph_groups:
@@ -114,13 +123,14 @@ def export(root,out,count=None,*,priority=False,glyph_groups=False):
     from .publication_ai import build_view
     ai_report, ai_files=build_view(root,original,pages,all_pages=idx.values(),mode='compact')
     sidefiles.update(ai_files)
+    manifest['publication_view_schema']=ai_report['schema']
     if len(line(manifest).encode())>1024*1024 or len(payload.encode())>64*1024**2:
         raise ValueError('精简证据超过安全字节限制；可用显式 count 分批，不会静默截断')
     out=Path(out)
     with out.open('xb') as f:
         try:
             with zipfile.ZipFile(f,'w',zipfile.ZIP_DEFLATED,compresslevel=4) as z:
-                z.writestr('batch_manifest.json',line(manifest));z.writestr('pages.jsonl',payload);z.writestr('START_HERE.txt',Path(__file__).with_name('COMPACT_AI_PROMPT.txt').read_text(encoding='utf-8')+('\n若存在 glyph_review/groups.jsonl，仅作重复字形的视觉证据；成员保留各自语境，仍按原 row ID 明确返回每行裁决。不必提交额外字形核准，不得根据组自动替换或确认整行。\n' if glyph_groups else ''))
+                z.writestr('batch_manifest.json',line(manifest));z.writestr('pages.jsonl',payload);z.writestr('START_HERE.txt',Path(__file__).with_name('COMPACT_AI_PROMPT.txt').read_text(encoding='utf-8')+instructions+('\n若存在 glyph_review/groups.jsonl，仅作重复字形的视觉证据；成员保留各自语境，仍按原 row ID 明确返回每行裁决。不必提交额外字形核准，不得根据组自动替换或确认整行。\n' if glyph_groups else ''))
                 for name,data in sidefiles.items():z.writestr(name,data)
                 for p in original:z.write(root/p['image'],p['image'])
         except BaseException:
@@ -210,14 +220,67 @@ def pending_items(p,d):
     rd={a['row_id']:a for a in d.get('decisions',[])}
     ud={a['review_id']:a for a in d.get('unassigned_decisions',[])}
     gd={a['group_id']:a for a in d.get('fusion_group_decisions',[])}
-    return {'page':p['page'],'unreviewed_rows':[k for k,r in rows.items() if r['row_id'] not in rd],
+    ruby={a['reading_row_id']:a['action'] for a in d.get('ruby_reviews',[])}
+    ruby_candidates={a['reading_row_id'] for a in p.get('publication_anchor_ruby_evidence',[])}
+    return {'page':p['page'],'unreviewed_rows':[k for k,r in rows.items() if r['row_id'] not in rd and ruby.get(r['row_id'])!='bind'],
+            'pending_ruby':[k for k,r in rows.items() if r['row_id'] in ruby_candidates and ruby.get(r['row_id']) in (None,'uncertain')],
             'uncertain_rows':[k for k,r in rows.items() if rd.get(r['row_id'],{}).get('action')=='uncertain'],
             'pending_unassigned':[k for k,u in extras.items() if ud.get(u['review_id'],{}).get('status') in (None,'uncertain')],
             'pending_groups':[k for k,g in groups.items() if gd.get(g['group_id'],{}).get('action') in (None,'uncertain')],
             'structure':d.get('page_structure_review','pending')}
 
-def convert(root,batch,answer,canonical):
-    root,idx,digest=load_workspace(root);ledger,latest=load_ledger(root/'ledger.json',root,idx,digest)
+def _verify_publication_view(z, batch_manifest, root, idx, packets, crop_cache):
+    """Bind the actual AI-facing v2 files to independently reconstructed data."""
+    from .publication_ai import build_view
+    names = {n for n in z.namelist() if n.startswith('ai_review/')}
+    declaration = batch_manifest.get('publication_view_schema')
+    if not names and declaration is None:
+        if any('manual_heading' in x for p in packets for x in p['unassigned']):
+            raise ValueError('缺失必审章标题框原图证据')
+        return 'legacy_no_view'  # pre-R12: canonical page / image checks still apply
+    mf = 'ai_review/manifest.json'
+    if mf not in names or z.getinfo(mf).file_size > 16 * 1024**2:
+        raise ValueError('缺少或无法读取 AI 人读证据清单')
+    stored = json.loads(z.read(mf))
+    version = stored.get('schema')
+    if declaration not in (None, version) or version != 'nf_publication_ai_view_v2':
+        raise ValueError('不支持或不匹配的 AI 人读证据格式')
+    expected, files = build_view(root, [idx[p['page']] for p in packets], packets,
+                                 all_pages=idx.values(), mode='compact', _crop_cache=crop_cache)
+    digests = stored.get('files')
+    if (names != set(files) or not isinstance(digests, dict) or set(digests) != set(expected['files'])
+            or {k:v for k,v in stored.items() if k!='files'} != {k:v for k,v in expected.items() if k!='files'}):
+        raise ValueError('AI 人读证据目录与本地工作区不一致')
+    for name, data in files.items():
+        if name == mf:
+            continue
+        actual_size = z.getinfo(name).file_size
+        image = name.startswith('ai_review/glyphs/') and name.endswith('.png')
+        if actual_size != len(data) and not image:
+            raise ValueError('AI 人读证据与本地工作区不一致: ' + name)
+        # Different Pillow/zlib builds may legitimately encode identical pixels
+        # differently. Enforce a read bound before decoding this optional case.
+        if actual_size > max(1024**2, 2 * len(data) + 65536):
+            raise ValueError('AI 人读证据大小异常: ' + name)
+        raw = z.read(name)
+        if sha(raw) != digests[name]:
+            raise ValueError('AI 人读证据文件校验失败: ' + name)
+        if raw == data:
+            continue
+        if image:
+            from PIL import Image
+            from io import BytesIO
+            with Image.open(BytesIO(data)) as wanted, Image.open(BytesIO(raw)) as got:
+                if (got.format == 'PNG' and got.size == wanted.size and
+                        getattr(got, 'n_frames', 1) == 1 and
+                        got.convert('RGBA').tobytes() == wanted.convert('RGBA').tobytes()):
+                    continue
+        raise ValueError('AI 人读证据与本地工作区不一致: ' + name)
+    return 'verified_v2'
+
+
+def convert(root,batch,answer,canonical,*,_workspace=None,_crop_cache=None):
+    root,idx,digest=_workspace if _workspace is not None else load_workspace(root);ledger,latest=load_ledger(root/'ledger.json',root,idx,digest)
     if Path(answer).stat().st_size>64*1024**2:raise ValueError('AI answer exceeds size limit')
     ds=load_jsonl(answer)
     if not ds or any(not isinstance(d,dict) for d in ds) or len({d.get('page') for d in ds})!=len(ds):raise ValueError('empty, duplicate, or out-of-batch answer')
@@ -241,6 +304,7 @@ def convert(root,batch,answer,canonical):
             priors=[latest.get(page)] if page in submitted else [None,*histories.get(page,[])]
             valid=any(compact_page(source,prior,digest)==p for prior in priors)
             if not valid or m['tickets'][page]!=p['ticket'] or z.getinfo(source['image']).file_size!=(root/source['image']).stat().st_size or sha(z.read(source['image']))!=source['source_sha256']:raise ValueError('stale or modified compact evidence: '+page)
+        publication_view = _verify_publication_view(z,m,root,idx,packets,_crop_cache)
         if 'glyph_review' in m:
             from .glyph_review_groups import native_sidecar
             expected,files=native_sidecar(root,[idx[p['page']] for p in packets],packets)
@@ -253,4 +317,4 @@ def convert(root,batch,answer,canonical):
         if old and stable_sha(old)!=stable_sha(new):revisions[page]=stable_sha(old)
     dump_jsonl(canonical,out)
     newest={**latest,**{d['page']:d for d in out}}
-    return revisions,{'batch_pages':len(pages),'returned_pages':len(ds),'omitted_pages':sorted(set(pages)-{d['page'] for d in ds}),'returned_complete_pages':sum(validate_snapshot(idx[d['page']],d)['review_complete'] for d in out),'pending_by_page':[pending_items(idx[page],newest.get(page)) for page in pages]}
+    return revisions,{'publication_view_verification':publication_view,'batch_pages':len(pages),'returned_pages':len(ds),'omitted_pages':sorted(set(pages)-{d['page'] for d in ds}),'returned_complete_pages':sum(validate_snapshot(idx[d['page']],d)['review_complete'] for d in out),'pending_by_page':[pending_items(idx[page],newest.get(page)) for page in pages]}

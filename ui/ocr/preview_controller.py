@@ -596,7 +596,12 @@ class OCRPreviewController:
         if not source_path:
             QMessageBox.warning(self, _tr_ui("无法预览"), _tr_ui("请先选择图片或 PDF。"))
             return
-        if crop_rect is None:
+        auto_engine = ""
+        frame_check = getattr(self, "_column_require_frame_check", None)
+        if crop_rect is None and frame_check is not None and not frame_check.isChecked():
+            from ui.ocr.run_preflight import build_run_preflight
+            auto_engine = build_run_preflight(self).automatic_column_engine
+        if crop_rect is None and not auto_engine:
             QMessageBox.warning(self, _tr_ui("请先固定正文区域"), _tr_ui("请先在右侧图片上拖框选定纯正文区域，再预览分列。"))
             return
         try:
@@ -632,7 +637,32 @@ class OCRPreviewController:
                     and retained_stage in {"split", "recognition"}
                     and retained_detector_version == COLUMN_DETECTOR_VERSION
                 )
-                if not reused_live_columns:
+                native_strips = []
+                if auto_engine:
+                    # The GUI must show the actual rim-restored model viewport,
+                    # not a generic full-height slot reconstructed from the UI.
+                    from adapters.column_ocr_adapter import _prepare_page_crops, transport_profile_id
+                    runtime = self._column_runtime_options_snapshot()
+                    _, columns, native_strips, error = _prepare_page_crops(
+                        0, str(source_path), Path(temp_dir),
+                        sensitivity=runtime["column_sensitivity"],
+                        padding_percent=runtime["column_padding_percent"],
+                        max_columns=max(16, min(160, int(runtime.get("column_detection_max_columns", 80) or 80))),
+                        auto_filter_ruby=runtime["column_auto_filter_ruby"],
+                        smart_crop=runtime["column_smart_crop"],
+                        ruby_strength=runtime["column_ruby_strength"],
+                        isolation_mode=runtime["column_isolation_mode"],
+                        fixed_region_rect=None, transport_profile=transport_profile_id(auto_engine),
+                        preserve_body_pixels=runtime["column_preserve_body_pixels"],
+                        filter_fragments=runtime["column_filter_fragments"],
+                        capture_ruby_candidates=runtime["column_capture_ruby_candidates"],
+                        detector_mode=runtime["column_detector_mode"],
+                    )
+                    reused_live_columns = False
+                    if error:
+                        QMessageBox.warning(self, _tr_ui("未检测到竖列"), str(error))
+                        return
+                elif not reused_live_columns:
                     columns = detect_vertical_columns(
                         cropped_path,
                         sensitivity=self._column_sensitivity_spin.value(),
@@ -718,14 +748,22 @@ class OCRPreviewController:
                 viewport_mode = _recognizer_viewport_mode(engine_key)
                 gap = max(12, round(source.width * 0.02))
                 column_preview_payloads: list[tuple[bytes, tuple[int, int], str]] = []
+                strip_iterator = iter(native_strips)
                 for column in columns:
-                    masked = _column_visibility_viewport(
-                        source,
-                        column,
-                        mode=viewport_mode,
-                        preserve_body_pixels=preserve_body_pixels,
-                    )
-                    if engine_key == "ndlocr_lite":
+                    if native_strips:
+                        with Image.open(next(strip_iterator)[0]) as strip:
+                            masked = strip.convert("RGB")
+                    else:
+                        masked = _column_visibility_viewport(
+                            source,
+                            column,
+                            mode=viewport_mode,
+                            preserve_body_pixels=preserve_body_pixels,
+                        )
+                    if native_strips:
+                        centered = masked
+                        mode_label = _trf_ui("单列 {viewport_mode} 视窗", viewport_mode=auto_engine)
+                    elif engine_key == "ndlocr_lite":
                         centered = _center_wide_column_viewport(masked, column.width)
                         mode_label = "NDLOCR 整列上下文"
                     elif engine_key in {"apple_vision", "macocr", "mac_ocr", "macos_ocr"} or str(

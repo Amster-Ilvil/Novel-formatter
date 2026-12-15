@@ -11,7 +11,18 @@ from collections import Counter
 
 def sha(data): return hashlib.sha256(data).hexdigest()
 def stable_sha(obj): return sha(json.dumps(obj,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode())
-def load_jsonl(path): return [json.loads(l) for l in Path(path).read_text(encoding='utf-8').splitlines() if l.strip()]
+def iter_jsonl(path, *, hasher=None):
+    """Read physical UTF-8 JSON lines; U+0085/U+2028/U+2029 are valid string data."""
+    with Path(path).open('rb') as stream:
+        for raw in stream:
+            if hasher is not None:
+                hasher.update(raw)  # includes the original LF/CRLF bytes
+            if raw.strip():
+                yield json.loads(raw.decode('utf-8'))
+
+
+def load_jsonl(path):
+    return list(iter_jsonl(path))
 def dump_jsonl(path,rows): Path(path).write_text(''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in rows),encoding='utf-8')
 
 def check_page(root,p):
@@ -59,12 +70,42 @@ def apply_page(p,d):
     structural=d.get('page_structure_review','pending')
     if structural not in {'pending','confirmed','uncertain'}:raise ValueError('invalid structural status')
     # Unassigned observations also require an explicit decision before page approval.
-    unassigned={u['review_id'] for u in p.get('unassigned',[])}; u_seen={}
+    unassigned={u['review_id']:u for u in p.get('unassigned',[])}; u_seen={}
+    claimed=set()
+    manual={u['review_id']:u for u in p.get('unassigned',[]) if 'manual_heading' in u}
+    if manual:
+        confirmed={rid for rid,item in seen.items() if item.get('role')=='chapter_heading'
+                   and item.get('action') in {'keep','replace'} and str(item.get('reason','')).strip()
+                   and str(item.get('after','')).strip()}
+        inserted={item['insertion_id']:item for item in d.get('insertions',[])}
     for a in d.get('unassigned_decisions',[]):
         uid=a.get('review_id');status=a.get('status')
         if uid not in unassigned or uid in u_seen or status not in {'duplicate_existing','not_body','recovered','uncertain'} or not str(a.get('reason','')).strip():raise ValueError('invalid unassigned decision')
         if status=='recovered' and a.get('insertion_id') not in seen_insert:raise ValueError('recovered observation lacks insertion')
+        if uid in manual:
+            mark=manual[uid]['manual_heading']
+            if status=='recovered':
+                item=inserted[a['insertion_id']]
+                if (item.get('role')!='chapter_heading' or item.get('box_xyxy')!=manual[uid]['crop_box_xyxy']
+                        or any(type(v) is not int for v in item['box_xyxy'])
+                        or item['insertion_id'] in claimed or mark['matching_row_ids']):
+                    raise ValueError('手工章标题补录须关联唯一、未重复且同框的明确章标题')
+                if mark['anchor_status']=='suggested' and item['after_row_id']!=mark['after_row_id']:
+                    raise ValueError('手工章标题补录位置与原图阅读顺序不符，请复核')
+                claimed.add(item['insertion_id'])
+            elif status=='duplicate_existing':
+                if not confirmed.intersection(mark['matching_row_ids']):
+                    raise ValueError('手工章标题须明确确认对应原行的标题角色和视觉理由')
+            elif status!='uncertain':
+                raise ValueError('手工章标题未核验，不能作为非正文忽略')
         u_seen[uid]=status
+    if manual:
+        for key,item in inserted.items():
+            if key not in claimed and any(item['box_xyxy']==u['crop_box_xyxy'] for u in manual.values()):
+                raise ValueError('补录尚未关联手工章标题框')
+        counts['manual_headings_pending']=sum(u_seen.get(k) in (None,'uncertain') for k in manual)
+        if not rows and claimed:
+            counts['manual_heading_unanchored']=len(claimed)
     counts['unassigned_pending']=len(unassigned)-len(u_seen)+sum(s=='uncertain' for s in u_seen.values())
     # No machine-verifiable claim of visual truth; this is a completion ledger only.
     # R10 whole-block boundary decisions are separate from physical-row decisions.
@@ -95,7 +136,7 @@ def apply_page(p,d):
         group_seen[gid]=action
     group_pending=len(groups)-len(group_seen)+sum(x=='uncertain' for x in group_seen.values())
     if groups:counts['fusion_group_pending']=group_pending
-    complete=(counts['unreviewed']==0 and counts['uncertain']==0 and counts['unassigned_pending']==0 and not group_pending and not ruby_pending and structural=='confirmed')
+    complete=(counts['unreviewed']==0 and counts['uncertain']==0 and counts['unassigned_pending']==0 and not group_pending and not ruby_pending and not counts.get('manual_heading_unanchored') and structural=='confirmed')
     return {'page':p['page'],'raw_rows':out,'counts':dict(counts),'page_structure_review':structural,'review_complete':complete,'source_sha256':p['source_sha256'],'rows_sha256':p['rows_sha256']}
 
 

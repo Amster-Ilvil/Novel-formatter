@@ -697,6 +697,7 @@ class FormatterTab(QWidget):
         compact_run = accent_button("开始处理")
         compact_run.setMinimumHeight(38)
         compact_run.clicked.connect(self._run_all)
+        self._formatter_action_buttons.append(compact_run)
         output_box.addWidget(compact_run)
         advanced = link_button("高级编辑 / 全部工具  ›")
         advanced.clicked.connect(lambda: self._set_formatter_compact_mode(False))
@@ -837,6 +838,7 @@ class FormatterTab(QWidget):
         self._pdf_format_run_btn = accent_button("开始 PDF 格式处理")
         self._pdf_format_run_btn.setMinimumHeight(38)
         self._pdf_format_run_btn.clicked.connect(self._run_pdf_format)
+        self._formatter_action_buttons.append(self._pdf_format_run_btn)
         rcl.addWidget(self._pdf_format_run_btn)
         pdf_advanced = link_button("通用高级编辑 / 全部工具  ›")
         pdf_advanced.clicked.connect(self._open_pdf_advanced_formatter)
@@ -906,6 +908,8 @@ class FormatterTab(QWidget):
             old = switch.blockSignals(True)
             switch.setChecked(desired)
             switch.blockSignals(old)
+            # Programmatic updates block the animation signal.
+            switch.set_progress(float(desired))
 
     def _advanced_editors_visible(self) -> bool:
         return bool(
@@ -938,13 +942,20 @@ class FormatterTab(QWidget):
 
     def _set_formatter_compact_mode(self, compact: bool) -> None:
         compact = bool(compact)
-        self._formatter_compact_view.setVisible(compact)
-        self._advanced_left.setVisible(not compact)
-        self._advanced_right.setVisible(not compact)
         if compact:
+            self._advanced_left.hide()
+            self._advanced_right.hide()
+            if getattr(self, "_return_to_pdf_format", False):
+                self._return_to_pdf_format = False
+                self._set_pdf_format_view_active(True)
+                return
+            self._formatter_compact_view.show()
             self._sync_compact_step_state()
             self._sync_compact_preview_text()
         else:
+            self._formatter_compact_view.hide()
+            self._advanced_left.show()
+            self._advanced_right.show()
             self._materialize_advanced_editors()
 
 
@@ -993,17 +1004,21 @@ class FormatterTab(QWidget):
         active = bool(active)
         if not hasattr(self, "_pdf_format_view"):
             return
-        self._pdf_format_view.setVisible(active)
+        self._return_to_pdf_format = False
         if active:
-            self._formatter_compact_view.setVisible(False)
-            self._advanced_left.setVisible(False)
-            self._advanced_right.setVisible(False)
+            self._formatter_compact_view.hide()
+            self._advanced_left.hide()
+            self._advanced_right.hide()
+            self._pdf_format_view.show()
             self._materialize_pdf_preview()
-        elif not self._advanced_left.isVisible() and not self._advanced_right.isVisible():
-            self._formatter_compact_view.setVisible(True)
-            self._sync_compact_preview_text()
+        else:
+            self._pdf_format_view.hide()
+            if self._advanced_left.isHidden() and self._advanced_right.isHidden():
+                self._formatter_compact_view.show()
+                self._sync_compact_preview_text()
 
     def _open_pdf_advanced_formatter(self) -> None:
+        self._return_to_pdf_format = True
         self._pdf_format_view.setVisible(False)
         self._set_formatter_compact_mode(False)
 

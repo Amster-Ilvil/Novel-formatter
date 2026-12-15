@@ -184,7 +184,7 @@ def apply_bound(original_root,returned_root,target):
     _,orig,digest=review_ledger.load_workspace(original_root)
     _,idx,ret_digest=review_ledger.load_workspace(returned_root)
     if digest!=ret_digest:raise ValueError('返回工作区不是原始锁定导出；禁止写回')
-    manifest=json.loads((original_root/'manifest.json').read_text())
+    manifest=json.loads((original_root/'manifest.json').read_text(encoding='utf-8'))
     if manifest.get('fusion_target_sha256')!=target_digest(target):raise ValueError('融合快照已变更或旧工作区未绑定；请重新导出')
     for p in orig.values():check_page(original_root,p)
     for p in idx.values():check_page(returned_root,p)

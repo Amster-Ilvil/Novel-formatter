@@ -73,6 +73,8 @@ def pixel_layout_evidence(image):
 def _observation(block,engine,slot,index,size):
     md=block.metadata or {}
     raw=block.ocr_raw or block.text or ''
+    not_run=md.get('column_ocr_failure_reason')=='not_selected_for_sparse_review'
+    rejected=bool(md.get('recognition_error') or md.get('column_manual_placeholder') or md.get('column_ocr_empty'))
     return {'engine':engine,'slot':slot,'index':index,'block_id':str(block.id),'raw_text':str(raw),
             'document_text':str(block.text or ''),'raw_field_present':bool(block.ocr_raw),
             'box_xyxy':_box(block,size),'block_type':_kind(block.type),
@@ -81,11 +83,11 @@ def _observation(block,engine,slot,index,size):
             'modified_by':str(block.modified_by or ''),
             'consumed':bool(md.get('consumed')),
             'text_direction':str(block.text_direction or md.get('direction') or ''),
-            'recognition_status':'rejected' if md.get('recognition_error') else 'recognized',
-            'recognition_error':str(md.get('recognition_error') or ''),
+            'recognition_status':'not_run' if not_run else 'rejected' if rejected else 'recognized',
+            'recognition_error':str(md.get('recognition_error') or (md.get('column_ocr_failure_reason') if rejected and not not_run else '') or ''),
             'native_geometry_evidence':{k:md[k] for k in ('screenai_runtime_line_id','screenai_runtime_column_index','screenai_native_page_order','screenai_detached_ruby_evidence','screenai_ruby_geometry_evidence','screenai_input_size','shared_column_parent_block_id','shared_column_physical_view','shared_column_native_observation_index','shared_column_parent_context_candidate') if k in md}}
 
-def build_workspace(documents,root,*,batch_size=10,fusion_target=None,rescue=False,local_project=None,prepare_local=False):
+def build_workspace(documents,root,*,batch_size=10,fusion_target=None,rescue=False,local_project=None,prepare_local=False,manual_headings=None):
     docs=list(documents); root=Path(root)
     from adapters.findtext_body_evidence import collect_fourth_source
     fourth, findtext_geometry = collect_fourth_source(docs)
@@ -135,10 +137,13 @@ def build_workspace(documents,root,*,batch_size=10,fusion_target=None,rescue=Fal
                 if ext is None:raise ValueError(f'不支持的原图格式：第{n}页')
                 digest=h;data=content;original_name=path.name
         page_id=f'p{n:05d}';image=f'pages/{page_id}{ext}';(root/image).write_bytes(data)
+        from engine.side_annotation_review import annotate_side_readings
         lists=[]
         for i,bm in enumerate(block_maps):
             seq=sorted(bm.get(n,[]),key=lambda x:(x[1].reading_order,x[0]))
-            lists.append([_observation(b,engines[i],i,j,size) for j,(_,b) in enumerate(seq)])
+            observations=[_observation(b,engines[i],i,j,size) for j,(_,b) in enumerate(seq)]
+            annotate_side_readings(root/image, size, digest, observations, [b.metadata for _,b in seq])
+            lists.append(observations)
         base=lists[anchor]
         if shared_geometry:
             maps={}
@@ -163,22 +168,24 @@ def build_workspace(documents,root,*,batch_size=10,fusion_target=None,rescue=Fal
         used={i:set(m.values()) for i,m in maps.items()};rows=[];unassigned=[]
         for j,ob in enumerate(base):
             observations=[ob]+[lists[i][m[j]] for i,m in maps.items() if j in m]
-            before=ob['document_text'];texts={o['raw_text'] for o in observations}
+            before=ob['document_text']
+            active=[o for o in observations if o.get('recognition_status')!='not_run']
+            texts={o['raw_text'] for o in active}
             risks=[]
             if len(observations)!=len(docs):risks.append('missing_or_ambiguous_model_match')
             if len(texts)>1:risks.append('raw_text_disagreement')
             if any(o['seeded_reuse'] for o in observations):risks.append('seeded_reuse_not_independent')
             if any(o['modified_by'] or o['raw_text']!=o['document_text'] for o in observations):risks.append('prior_text_transformation')
             if ob['box_xyxy'] is None:risks.append('missing_geometry')
-            if any(o.get('native_geometry_evidence',{}).get('screenai_detached_ruby_evidence') or o.get('native_geometry_evidence',{}).get('screenai_ruby_geometry_evidence') for o in observations):risks.append('ruby_geometry_review')
+            if any(o.get('native_geometry_evidence',{}).get('side_annotation_review') or o.get('native_geometry_evidence',{}).get('screenai_detached_ruby_evidence') or o.get('native_geometry_evidence',{}).get('screenai_ruby_geometry_evidence') for o in observations):risks.append('ruby_geometry_review')
             if re.fullmatch(r'[0-9０-９]{1,3}',before.strip()):risks.append('numeric_heading_preserve')
-            if any(o.get('recognition_status')=='rejected' or not o['raw_text'].strip() or '□' in o['raw_text'] or '�' in o['raw_text'] for o in observations):risks.append('rejected_or_placeholder_review')
+            if any(o.get('recognition_status')=='rejected' or not o['raw_text'].strip() or '□' in o['raw_text'] or '�' in o['raw_text'] for o in active):risks.append('rejected_or_placeholder_review')
             if re.search(r'[A-Za-z0-9]',before):risks.append('ascii_width_check')
             if re.search(r'[へヘ―─〝〟]',before):risks.append('glyph_or_encoding_check')
             if len(before.strip())<=4:risks.append('short_column_boundary')
             if ob['block_type'] in {'header_footer','footnote','toc_entry','ruby'} or ob['consumed']:risks.append('structure_or_nonbody_review')
             row={'index':j,'before':before,'before_sha256':sha(before.encode()),'box_xyxy':ob['box_xyxy'],
-                 'observations':observations,'reason':'raw_agreement' if len(texts)==1 and len(observations)==len(docs) else 'disagreement_or_missing_match',
+                 'observations':observations,'reason':'raw_agreement' if len(texts)==1 and len(active)>=2 and all(o['recognition_status']=='recognized' for o in active) and len(observations)==len(docs) else 'disagreement_or_missing_match',
                  'risk_flags':risks,'missing_model_slots':[i for i in range(len(docs)) if i not in {o['slot'] for o in observations}],'proposals':[],'requires_review':True}
             from engine.publication_evidence_integrated import row_evidence
             evidence=row_evidence(before,observations,digest)
@@ -194,6 +201,8 @@ def build_workspace(documents,root,*,batch_size=10,fusion_target=None,rescue=Fal
             for j,o in enumerate(items):
                 if j in used[i]:continue
                 extra={'reason':'unassigned_observation','observations':[o],'crop_box_xyxy':o['box_xyxy']}
+                if o['native_geometry_evidence'].get('side_annotation_review'):
+                    extra['reason']='side_annotation_review'
                 extra['review_id']=stable_sha({'page':page_id,'source_sha256':digest,'extra':extra});unassigned.append(extra)
         p={'page':page_id,'page_number':n,'original_image_name':original_name,'image':image,'size':size,'source_sha256':digest,'rows':rows,'rows_sha256':stable_sha(rows),
            'unassigned':unassigned,'page_structure_review':'pending','requires_full_page_review':True,
@@ -267,6 +276,26 @@ def build_workspace(documents,root,*,batch_size=10,fusion_target=None,rescue=Fal
     if rescue:
         from engine.findtext_rescue import collect
         rescue_report=collect(pages,root)
+    # Nothing reaches OCR, binding, rescue or voting. Manual ink is an
+    # additional mandatory *human review* item even when all models agree.
+    from engine.manual_chapter_headings import attach, read_project_marks, INSTRUCTIONS
+    if manual_headings is None:
+        manual_headings = read_project_marks(local_project) if local_project is not None and Path(local_project).is_dir() else []
+    if manual_headings:
+        marked = attach(pages, manual_headings)
+        # Opt-in visual aids only for new marked workspaces. Do not change
+        # existing review IDs, original crops, observations or decisions.
+        from engine.manual_chapter_headings import section_number_checks
+        for page in pages:
+            if not any("manual_heading" in u for u in page["unassigned"]):
+                continue
+            with Image.open(root/page["image"]) as im:
+                checks = section_number_checks(im, page)
+            if checks:
+                page["section_number_checks"] = checks
+        counts.update(manual_headings=marked, unassigned=marked)
+        with (root/'GPT_PROMPT.txt').open('a', encoding='utf-8') as f:
+            f.write(INSTRUCTIONS)
     dump_jsonl(root/'pages.jsonl',pages)
     for i in range(0,len(pages),batch_size):dump_jsonl(root/'batches'/f'batch_{i//batch_size+1:03d}.jsonl',pages[i:i+batch_size])
     manifest={'schema':'nf_full_page_review_v1','pages':len(pages),'rows':counts['rows'],'observations_total':counts['observations'],'counts':dict(counts),
@@ -301,11 +330,11 @@ def _pack(root,output):
             stream.close();output.unlink(missing_ok=True);raise
     return output
 
-def export_zip(documents,output,*,batch_size=10,fusion_target=None,rescue=False,local_project=None,prepare_local=False):
+def export_zip(documents,output,*,batch_size=10,fusion_target=None,rescue=False,local_project=None,prepare_local=False,manual_headings=None):
     output=Path(output)
     if output.exists():raise FileExistsError(output)
     with tempfile.TemporaryDirectory(prefix='nf-full-review-') as t:
-        root=Path(t)/'workspace';manifest=build_workspace(documents,root,batch_size=batch_size,fusion_target=fusion_target,rescue=rescue,local_project=local_project,prepare_local=prepare_local);_pack(root,output)
+        root=Path(t)/'workspace';manifest=build_workspace(documents,root,batch_size=batch_size,fusion_target=fusion_target,rescue=rescue,local_project=local_project,prepare_local=prepare_local,manual_headings=manual_headings);_pack(root,output)
     return manifest
 
 def _unpack(source,root):
@@ -368,12 +397,17 @@ def resume_compact_zip(workspace,batch,answer,output):
     with tempfile.TemporaryDirectory(prefix='nf-compact-return-') as t:
         root=Path(t)/'workspace';root.mkdir();_unpack(workspace,root);_validate_review_workspace(root)
         canonical=Path(t)/'canonical.jsonl'
-        revisions,coverage=compact_ai.convert(root,batch,answer,canonical)
-        report=review_ledger.append(root,root/'ledger.json',canonical,revisions)
+        # This fresh, private extraction is never shared with other writers.
+        # Reuse its verified source inventory, NOT the mutable ledger: each
+        # stage below rechecks the chain and its required image/row hashes.
+        loaded=review_ledger.load_workspace(root)
+        crops={}
+        revisions,coverage=compact_ai.convert(root,batch,answer,canonical,_workspace=loaded,_crop_cache=crops)
+        report=review_ledger.append(root,root/'ledger.json',canonical,revisions,_workspace=loaded)
         if (root/'resume').exists():shutil.rmtree(root/'resume')
-        summary=review_ledger.export(root,root/'ledger.json',root/'resume')
+        summary=review_ledger.export(root,root/'ledger.json',root/'resume',_workspace=loaded)
         (root/'resume'/'compact_batch_coverage.json').write_text(json.dumps(coverage,ensure_ascii=False,indent=2),encoding='utf-8')
         from engine.full_review_tools.publication_ai import refresh_full_view
-        refresh_full_view(root)
+        refresh_full_view(root,_workspace=loaded,_crop_cache=crops)
         _pack(root,output)
     return {**report,**summary,**coverage}

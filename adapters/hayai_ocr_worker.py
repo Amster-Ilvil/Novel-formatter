@@ -121,9 +121,8 @@ def _recognize_direct(recognizer, inference_context, ordered: list[str], max_new
 def _recognize_batch(recognizer, inference_context, paths: list[str], max_new_tokens: int) -> tuple[list[dict], int, bool]:
     """Run a batch and halve on pressure before falling back to per-item work.
 
-    A transient MPS/CUDA allocation failure should not immediately demote the
-    entire OCR worker to CPU. Splitting preserves accelerator use and usually
-    recovers most throughput on unified-memory machines.
+    An inference failure on a batch is isolated by splitting it; success on
+    other crops does not silently turn a failed crop into accepted text.
     """
     global _LAST_EFFECTIVE_BATCH
     ordered = [str(path) for path in paths]
@@ -191,7 +190,7 @@ class _HayaiONNXRecognizer:
 
 def main() -> None:
     from adapters.hayai_ocr_adapter import (
-        HAYAI_ONNX_MODEL_DIR, HAYAI_ONNX_REVISION, _resolved_model_cache,
+        HAYAI_ONNX_REVISION, _resolved_model_cache,
     )
 
     parser = argparse.ArgumentParser()
@@ -235,7 +234,7 @@ def main() -> None:
         "requested_quantize": "int8",
         "effective_quantize": "int8",
         "warning": device_warning,
-        "model": str(HAYAI_ONNX_MODEL_DIR),
+        "model": str(recognizer.model_dir),
         "model_revision": HAYAI_ONNX_REVISION,
         "input_contract": "isolated-crop-batch",
         "max_num_patches": int(getattr(recognizer, "max_num_patches", args.max_num_patches)),

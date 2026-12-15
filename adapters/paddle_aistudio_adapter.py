@@ -24,7 +24,9 @@ import ipaddress
 import json
 import os
 import random
+import stat
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Callable, Iterable
 from urllib.parse import urljoin, urlparse
@@ -687,6 +689,7 @@ def _sync_image(
     sync_family: str = "ppocr",
     cancel_check=None,
     client: httpx.Client | None = None,
+    client_factory: Callable[[], httpx.Client] | None = None,
 ) -> list[dict]:
     content = base64.b64encode(Path(path).read_bytes()).decode("ascii")
     payload = _build_sync_payload(
@@ -696,8 +699,9 @@ def _sync_image(
         use_doc_unwarping=use_doc_unwarping,
         use_textline_orientation=use_textline_orientation,
     )
-    own_client = client is None
-    client = client or httpx.Client(timeout=httpx.Timeout(float(timeout)))
+    own_client = client is None and client_factory is None
+    if client is None:
+        client = client_factory() if client_factory else httpx.Client(timeout=httpx.Timeout(float(timeout)))
     try:
         response = _request_with_retries(
             client, "POST", _validate_service_url(api_url, label="同步 API URL"),
@@ -836,6 +840,7 @@ def _async_image(
     use_textline_orientation: bool,
     cancel_check=None,
     client: httpx.Client | None = None,
+    client_factory: Callable[[], httpx.Client] | None = None,
 ) -> list[dict]:
     if model not in ASYNC_MODELS:
         raise ValueError(
@@ -848,27 +853,43 @@ def _async_image(
         use_doc_unwarping=use_doc_unwarping,
         use_textline_orientation=use_textline_orientation,
     )
-    own_client = client is None
-    client = client or httpx.Client(timeout=httpx.Timeout(float(timeout)))
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "User-Agent": "NovelFormatterStudio/AIStudio-PaddleOCR",
-    }
+    upload_path = Path(path)
     try:
-        upload_path = Path(path)
-        try:
-            upload_size = upload_path.stat().st_size
-        except OSError as exc:
-            raise PaddleAIStudioError(f"无法读取待上传文件：{upload_path.name}") from exc
+        before = upload_path.stat()
+        if not stat.S_ISREG(before.st_mode):
+            raise PaddleAIStudioError(f"无法读取待上传文件：{upload_path.name}")
+        upload_size = before.st_size
         if upload_size > MAX_ASYNC_LOCAL_UPLOAD_BYTES:
             raise PaddleAIStudioError(
                 "PaddleOCR AI Studio 异步 API 本地上传上限为 50 MB；"
                 f"当前文件约 {upload_size / (1024 * 1024):.1f} MB。"
             )
-        # Use immutable bytes rather than a live file handle. A multipart retry
-        # must be replayable; reusing an already-consumed stream can otherwise
-        # send an empty/truncated file on the second attempt after 503/429.
-        upload_bytes = upload_path.read_bytes()
+        # Immutable bytes make multipart retries replayable. A bounded read
+        # also detects a file growing or shrinking after the size check.
+        def signature(st):
+            return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+        def require_unchanged(st):
+            if signature(st) != signature(before):
+                raise PaddleAIStudioError("待上传文件在读取时发生变化；请保存后再重试。")
+        with upload_path.open("rb") as stream:
+            require_unchanged(os.fstat(stream.fileno()))
+            upload_bytes = stream.read(upload_size + 1)
+            require_unchanged(os.fstat(stream.fileno()))
+        require_unchanged(upload_path.stat())
+    except OSError as exc:
+        raise PaddleAIStudioError(f"无法读取待上传文件：{upload_path.name}") from exc
+    if len(upload_bytes) != upload_size:
+        raise PaddleAIStudioError("待上传文件在读取时大小发生变化；请保存后再重试。")
+
+    # Validate local inputs before creating an HTTP client or configuring proxies.
+    own_client = client is None and client_factory is None
+    if client is None:
+        client = client_factory() if client_factory else httpx.Client(timeout=httpx.Timeout(float(timeout)))
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "User-Agent": "NovelFormatterStudio/AIStudio-PaddleOCR",
+    }
+    try:
         submitted = _request_async_json_with_retries(
             client, "POST", base,
             headers=headers,
@@ -967,7 +988,13 @@ def run(
     def worker_fn(ocr_paths, cancel_check):
         # One HTTP client is reused for the entire book/run to keep HTTP/TLS
         # connection setup out of the per-page hot path.
-        with httpx.Client(timeout=httpx.Timeout(float(request_timeout))) as client:
+        with ExitStack() as clients:
+            shared_client = None
+            def get_client():
+                nonlocal shared_client
+                if shared_client is None:
+                    shared_client = clients.enter_context(httpx.Client(timeout=httpx.Timeout(float(request_timeout))))
+                return shared_client
             for path in ocr_paths:
                 if _cancelled(cancel_check):
                     break
@@ -985,7 +1012,7 @@ def run(
                             use_textline_orientation=use_textline_orientation,
                             sync_family=sync_service_family,
                             cancel_check=cancel_check,
-                            client=client,
+                            client_factory=get_client,
                         )
                     else:
                         blocks = _async_image(
@@ -1001,7 +1028,7 @@ def run(
                             use_doc_unwarping=use_doc_unwarping,
                             use_textline_orientation=use_textline_orientation,
                             cancel_check=cancel_check,
-                            client=client,
+                            client_factory=get_client,
                         )
                     run_stats["successful_pages"] += 1
                     yield path, blocks, None

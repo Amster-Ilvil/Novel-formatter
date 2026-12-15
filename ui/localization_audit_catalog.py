@@ -3350,3 +3350,19 @@ BACKEND_EN.update({
     '48px AR OCR worker 未就绪': '48px AR OCR worker not ready',
     '未知错误。': 'Unknown error.',
 })
+
+# Desktop OCR / proof workspaces: state, view selector, and action labels.
+AUDIT_CATALOG.update({
+    "融合全文": ("Fused Text", "統合本文"),
+    "多模型对齐表格": ("Aligned Models", "モデル整列表"),
+    "原版多模型框": ("Model Panes", "モデル別ペイン"),
+    "启用章框": ("Chapter Boxes", "章タイトル枠"),
+    "收起": ("Collapse", "折りたたむ"),
+    "展开": ("Expand", "展開する"),
+    "分歧队列 · {count}": ("Disagreements · {count}", "相違箇所 · {count}"),
+    "已裁决历史 · {count}": ("Decided · {count}", "裁定履歴 · {count}"),
+    "输入与检测": ("Input & Detection", "入力と検出"),
+    "运行进度": ("Run Progress", "実行状況"),
+    "分列预览": ("Column Preview", "列のプレビュー"),
+    "正文防漏审核未通过": ("Body Coverage Check Not Passed", "本文の欠落チェック未合格"),
+})

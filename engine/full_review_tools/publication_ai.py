@@ -2,7 +2,7 @@
 Sidecars never alter canonical rows, tickets, ledger or fusion; no electronic reference.
 """
 from __future__ import annotations
-import collections, copy, io, json, re, shutil
+import collections, io, json, re, shutil
 from pathlib import Path
 from PIL import Image
 from .review_roundtrip import sha, check_page, load_jsonl
@@ -120,7 +120,7 @@ def prepare_local_audits(project, fusion_target=None):
         except Exception as e:result['coverage']={'status':'unavailable','reason':type(e).__name__}
     return result
 
-def build_view(root,original,packets,*,all_pages=None,mode='compact',batch_size=10):
+def build_view(root,original,packets,*,all_pages=None,mode='compact',batch_size=10,_crop_cache=None):
     """Generate a bounded page-oriented reading view with exact protocol identifiers."""
     root=Path(root);original=list(original);packets=list(packets);all_pages=list(all_pages or original)
     byid={p['page']:p for p in all_pages};ordered=sorted(all_pages,key=lambda p:p['page_number']);positions={p['page']:i for i,p in enumerate(ordered)}
@@ -138,16 +138,23 @@ def build_view(root,original,packets,*,all_pages=None,mode='compact',batch_size=
         if not box_ok(b,p):return None
         key=sha(js([p['source_sha256'],b]).encode())[:32];name='ai_review/glyphs/'+key+'.png'
         if name not in files:
+            # Operation-local only: verified bytes from this immutable extraction,
+            # keyed by source image SHA-256 + exact pixel rectangle. Never read
+            # crops from an incoming batch to populate the cache.
+            if _crop_cache is not None and name in _crop_cache:
+                files[name]=_crop_cache[name];crop_count+=1
+                return name
             if p['page'] not in verified:check_page(root,p);verified.add(p['page'])
             if p['page'] not in cache:
                 with Image.open(root/p['image']) as im:cache.clear();cache[p['page']]=im.copy()
             buf=io.BytesIO();cache[p['page']].crop(b).save(buf,format='PNG');files[name]=buf.getvalue();crop_count+=1
+            if _crop_cache is not None:_crop_cache[name]=files[name]
         return name
     def context(p,tail):
         binding=(p.get('fusion_binding') or {}).get('rows',{})
         rows=p['rows'][-2:] if tail else p['rows'][:2]
         return {'page':p['page'],'in_current_batch':p['page'] in selected,'text':[binding.get(r['row_id'],{}).get('target_text',r['before']) for r in rows],'authority':'locked_snapshot_context_not_final'}
-    index=[];counter=collections.Counter()
+    index=[];counter=collections.Counter();manual_count=0
     for p,q in zip(original,packets):
         if p['page']!=q['page']:raise ValueError('AI view page mismatch')
         aliases={r['row_id']:f'r{i+1}' for i,r in enumerate(p['rows'])};i=positions[p['page']];evidence=[]
@@ -169,24 +176,61 @@ def build_view(root,original,packets,*,all_pages=None,mode='compact',batch_size=
                 status=o.get('recognition_status','unknown');reuse=bool(o.get('seeded_reuse'))
                 src.append({'engine':o['engine'],'raw':o['raw_text'],'document':o.get('document_text'),'independent_recognition':not reuse and status=='recognized','status':status,'seeded_reuse':reuse,'raw_field_present':o.get('raw_field_present'),'box':o.get('box_xyxy'),'recognition_error':o.get('recognition_error')})
             rows.append({'id':s['id'],'row_id':r['row_id'],'before_sha256':r['before_sha256'],'box':s['box'],'anchor':before,'current_fusion':fused,'if_fusion_correct':'keep' if fused==before or fused is None else 'replace_with_exact_current_fusion','bound':s['bound'],'sources':src,'risks':s['risks'],'proposals':s['proposals'],'local_evidence_ids':glyph_by_row[s['id']],**({'prior':s['prior']} if 'prior'in s else {})})
-        view={**copy.deepcopy(q),'source_sha256':p['source_sha256'],'rows_sha256':p['rows_sha256'],'rows':rows,'local_evidence':evidence,'previous_page':context(ordered[i-1],True) if i else None,'next_page':context(ordered[i+1],False) if i+1<len(ordered) else None,'protocol':mode,'full_visual_review_required':True}
+        view={**q,'unassigned':[dict(u) for u in q['unassigned']],'groups':[dict(g) for g in q['groups']],'source_sha256':p['source_sha256'],'rows_sha256':p['rows_sha256'],'rows':rows,'local_evidence':evidence,'previous_page':context(ordered[i-1],True) if i else None,'next_page':context(ordered[i+1],False) if i+1<len(ordered) else None,'protocol':mode,'full_visual_review_required':True}
+        # Include the left-hand body and the complete side run together. A
+        # full-height narrow slot alone gives no view of the possible base.
+        for kind in ('rows','unassigned'):
+            for original_item, display in zip(p[kind],view[kind]):
+                for obs in original_item['observations']:
+                    hint=(obs.get('native_geometry_evidence') or {}).get('side_annotation_review')
+                    if not hint or hint.get('source_sha256')!=p['source_sha256']:continue
+                    ref=crop(p,hint.get('context_box_xyxy'))
+                    if ref:
+                        display.setdefault('side_annotation_previews',[]).append({
+                            **hint, 'crop':ref, 'engine':obs['engine'], 'index':obs['index']})
         # Canonical group/u IDs for full protocol; aliases are for compact only.
-        for v,u in zip(view['unassigned'],p.get('unassigned',[])):v['review_id']=u['review_id']
+        for v,u in zip(view['unassigned'],p.get('unassigned',[])):
+            v['review_id']=u['review_id']
+            if 'manual_heading' in u:
+                if crop(p,u['crop_box_xyxy'])!=u['manual_heading']['crop']:
+                    raise ValueError('章标题框原图证据无效')
+                manual_count+=1
+                if mode=='full':v['manual_heading']=dict(u['manual_heading'])
+                check=p.get('section_number_checks',{}).get(u['manual_heading']['id'])
+                if check:
+                    if check.get('source_sha256')!=p['source_sha256']:
+                        raise ValueError('节号复核原图身份不一致')
+                    tight=crop(p,check['ink_box_xyxy'])
+                    wide=crop(p,check['landscape_box_xyxy'])
+                    if not tight or not wide:
+                        raise ValueError('节号复核裁片超出原图')
+                    v['section_number_preview']={**check,'ink_crop':tight,'landscape_crop':wide}
+                    counter['section_number_preview']+=1
         for v,g in zip(view['groups'],(p.get('fusion_binding') or {}).get('groups',[])):v.update(group_id=g['group_id'],before_sha256=g['before_sha256'])
         path='ai_review/pages/'+p['page']+'.json';files[path]=js(view).encode()
         index.append({'page':p['page'],'page_number':p['page_number'],'image':p['image'],'review':path,'rows':len(rows),'unassigned':len(q['unassigned']),'unbound':sum(not s['bound'] for s in rows),'local_evidence':len(evidence),'risks':q['risks'],'missing_source_slots':q['missing_source_slots'],'full_visual_review_required':True})
     index.sort(key=lambda p:p['page_number']);plan=[{'batch':i//batch_size+1,'pages':[p['page'] for p in index[i:i+batch_size]],'review_files':[p['review'] for p in index[i:i+batch_size]]} for i in range(0,len(index),batch_size)]
     files['ai_review/index.jsonl']=''.join(js(x)+'\n' for x in index).encode();files['ai_review/plan.json']=js(plan).encode()
-    files['ai_review/COPY_TO_AI.txt']=('请先读根目录的 '+('START_HERE.txt' if mode=='compact' else 'GPT_PROMPT.txt')+'，再读 ai_review/plan.json 和 index.jsonl。逐批打开完整原图及逐页证据，按该协议输出可直接导回的 UTF-8 JSONL。目标为忠实原图的出版级日文，不是自动融合，不参考电子版。不要仅修分歧；全部页、全部列与未归属项均须复核。不能读取原图或工具容量不足时只返回已核验部分，未审保持待审。\nEnglish: Read the root protocol, then the page plan and original images. Proofread every source page against its pixels, including agreement cases. Return only validated JSONL decisions for actually reviewed items; never invent IDs, readings, or approvals.').encode()
+    files['ai_review/COPY_TO_AI.txt']=('请先读根目录的 '+('START_HERE.txt' if mode=='compact' else 'GPT_PROMPT.txt')+'，再读 ai_review/plan.json 和 index.jsonl。逐批打开完整原图及逐页证据，按该协议输出可直接导回的 UTF-8 JSONL。目标为忠实原图的出版级日文，不是自动融合，不参考电子版。独立模型有分歧、拒识或疑似漏列时，必须逐组看原图盲裁，不得靠多数票或默认融合跳过。容量不足时分批返回，不把未审算作完成。全卷终审还须检查一致项、全部列及未归属项；封存后方可用电子版计分。不能读取原图或工具容量不足时只返回已核验部分，未审保持待审。\nEnglish: Read the root protocol, then the page plan and original images. Proofread every source page against its pixels, including agreement cases. Return only validated JSONL decisions for actually reviewed items; never invent IDs, readings, or approvals.').encode()
+    if manual_count:
+        from engine.manual_chapter_headings import INSTRUCTIONS
+        files['ai_review/COPY_TO_AI.txt']+=INSTRUCTIONS.encode()
+        if counter['section_number_preview']:
+            files['ai_review/COPY_TO_AI.txt']+=(
+                "独立编号复核：section_number_preview 是正文前的疑似节号，不是新增 OCR 票。"
+                "请对照原页、手工框、ink_crop 和 landscape_crop，区分独立节号、横排章名与正文。"
+                "no_compact_ocr 不等于缺字；narrow_ink_multiple_digits 提醒核对位数，不要默认删字。"
+                "按原框提交一次决定，禁止根据前后编号推断。\n").encode()
     summary={'schema':'nf_publication_ai_view_v2','protocol':mode,'pages':len(index),'rows':sum(x['rows'] for x in index),'batches':len(plan),'local_evidence_counts':dict(counter),'local_collection':local_report,'glyph_crops':crop_count,'reference_included':False,'automatic_decisions':0,'files':{k:sha(v) for k,v in files.items()}}
+    if manual_count:summary['manual_headings']=manual_count
     files['ai_review/manifest.json']=js(summary).encode();return summary,files
 
 
-def refresh_full_view(root):
+def refresh_full_view(root,*,_workspace=None,_crop_cache=None):
     from .review_ledger import load_workspace,load_ledger
     from .compact_ai import compact_page
-    root,idx,digest=load_workspace(root);_,latest=load_ledger(root/'ledger.json',root,idx,digest)
-    pages=sorted(idx.values(),key=lambda p:p['page_number']);summary,files=build_view(root,pages,[compact_page(p,latest.get(p['page']),digest) for p in pages],mode='full')
+    root,idx,digest=_workspace if _workspace is not None else load_workspace(root);_,latest=load_ledger(root/'ledger.json',root,idx,digest)
+    pages=sorted(idx.values(),key=lambda p:p['page_number']);summary,files=build_view(root,pages,[compact_page(p,latest.get(p['page']),digest) for p in pages],mode='full',_crop_cache=_crop_cache)
     dest=root/'ai_review'
     if dest.exists():shutil.rmtree(dest)
     for n,b in files.items():f=root/n;f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(b)

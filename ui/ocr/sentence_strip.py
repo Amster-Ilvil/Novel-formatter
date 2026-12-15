@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QPainter, QPen
-from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
+from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from ui.ocr.review_flow import bucket_of, bucket_states, index_of_bucket
 from ui.theme.tokens import ACC, BORDER_STRONG, DARK_PAIRS, SUCCESS, TONAL_HOVER, WARN
@@ -20,11 +20,9 @@ class SentenceStrip(QWidget):
         super().__init__(parent)
         self._states: list[str] = []
         self._current = -1
-        self._hover = -1
         self.setFixedHeight(18)
         self.setMinimumWidth(120)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.setMouseTracking(True)
         self.setCursor(QCursor(Qt.PointingHandCursor))
 
     def set_states(self, states, current: int) -> None:
@@ -67,12 +65,3 @@ class SentenceStrip(QWidget):
     def mousePressEvent(self, event) -> None:
         if self._states and event.button() == Qt.LeftButton:
             self.jump.emit(index_of_bucket(self._bucket_at(event.position().x()), len(self._states), self._slots()))
-
-    def mouseMoveEvent(self, event) -> None:
-        if not self._states:
-            return
-        b = self._bucket_at(event.position().x())
-        if b != self._hover:
-            self._hover = b
-            idx = index_of_bucket(b, len(self._states), self._slots())
-            QToolTip.showText(event.globalPosition().toPoint(), f"第 {idx + 1} 句 · {_LABELS.get(self._states[idx], '')}", self)

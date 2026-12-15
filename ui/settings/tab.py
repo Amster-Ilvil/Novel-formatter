@@ -1442,7 +1442,7 @@ class SystemSettingsTab(QWidget):
 
     def _build_about_page(self) -> QWidget:
         scroll, _page, layout = self._scroll_page()
-        card, box = self._make_card(f"Novel Formatter {VERSION}")
+        card, box = self._make_card("Novel Formatter 2.5")
         summary = QLabel(
             "日文书籍 OCR、逐列与逐字审校、文本修订、Formatter 和出版级 EPUB 导出的统一桌面工作台。"
         )
@@ -1585,9 +1585,11 @@ class SystemSettingsTab(QWidget):
         manager = manager_for()
         if manager is None or not hasattr(self, "_language_combo"):
             return
+        language = str(self._language_combo.currentData() or LANG_ZH)
+        theme = str(self._appearance_combo.currentData() or THEME_LIGHT)
         manager.apply_preferences(
-            language=str(self._language_combo.currentData() or LANG_ZH),
-            theme=str(self._appearance_combo.currentData() or THEME_LIGHT),
+            language=language if language != manager.language else None,
+            theme=theme if theme != manager.theme else None,
         )
 
     def apply_to_ocr_tab(self, tab) -> None:

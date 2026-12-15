@@ -811,7 +811,11 @@ def _parse_external_tei(root: ET.Element) -> UnifiedDocument:
                     chapter_index += 1
                 walk(child)
             elif name == "head":
-                typ = BlockType.CHAPTER if str(container.attrib.get("type") or "").lower() in {"chapter", "textpart"} else BlockType.SECTION
+                # Our writer places subheads inside chapter divs with an
+                # explicit section type. A subhead is not another chapter.
+                in_chapter = str(container.attrib.get("type") or "").lower() in {"chapter", "textpart"}
+                explicit_section = str(child.get("type") or "").strip().lower() == "section"
+                typ = BlockType.CHAPTER if in_chapter and not explicit_section else BlockType.SECTION
                 before = len(doc.blocks)
                 add_block(child, typ, _best_text(child))
                 if typ == BlockType.CHAPTER and len(doc.blocks) > before:

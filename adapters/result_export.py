@@ -47,17 +47,21 @@ def save_filter_string() -> str:
 
 
 def format_from_filter(selected_filter: str, path: str = "") -> str:
-    """Resolve an export format from QFileDialog's selected filter or suffix."""
-    selected = str(selected_filter or "")
-    for fmt, label in SAVE_FILTERS:
-        if selected == label or label.split(" (")[0] in selected:
-            return fmt
+    """A recognized, explicit filename suffix wins; otherwise use the filter.
 
+    The destination and serializer must agree when the native Save dialog
+    returns a known suffix different from the format selected in the filter.
+    """
     suffix = Path(path).suffix.lower()
     if suffix == ".tei":
         return "tei"
     for fmt, ext in FORMAT_EXTENSIONS.items():
         if suffix == ext:
+            return fmt
+
+    selected = str(selected_filter or "")
+    for fmt, label in SAVE_FILTERS:
+        if selected == label or label.split(" (")[0] in selected:
             return fmt
     return "docx"
 

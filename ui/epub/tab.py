@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QTextBrowser, QTreeView, QFileSystemModel, QFileDialog, QMessageBox, QSizePolicy, QAbstractItemView, QMenu,
 )
 from PySide6.QtCore import Qt, Signal, QTimer, QUrl, QDir, QModelIndex
-from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QTextCursor
+from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QTextCursor, QImageReader
 
 # QtWebEngine is intentionally opt-in.  In packaged macOS standalone builds
 # WebEngine can terminate the whole GUI with SIGSEGV after an EPUB build even
@@ -481,7 +481,7 @@ class EPUBTab(QWidget):
         self._compact_source_label.hide()
         mg.addWidget(self._compact_source_label, 3, 0, 1, 3)
         actions = QHBoxLayout()
-        build2 = accent_button("生成 EPUB")
+        build2 = self._compact_build_btn = accent_button("生成 EPUB")
         build2.clicked.connect(self._build_epub)
         refresh2 = QPushButton("预览")
         def _open_compact_preview():
@@ -579,6 +579,12 @@ class EPUBTab(QWidget):
 
     def _clear_validation_report(self) -> None:
         self._last_validation_info = None
+        for status in getattr(self, "_compact_checks", {}).values():
+            status.setText("待检查")
+            status.setStyleSheet(
+                f"color:{MUTED};font-size:10px;font-weight:700;background:#EEF3FA;"
+                "border-radius:9px;padding:3px 8px;"
+            )
         button = getattr(self, "_validation_details_btn", None)
         if button is not None:
             button.setEnabled(False)
@@ -657,11 +663,17 @@ class EPUBTab(QWidget):
 
     def _set_epub_compact_mode(self, compact: bool) -> None:
         compact = bool(compact)
-        self._epub_compact_view.setVisible(compact)
-        self._epub_advanced_left.setVisible(not compact)
-        self._epub_advanced_right.setVisible(not compact)
+        # Hide the old surface first. A transient three-panel layout otherwise
+        # enlarges a narrow host when returning from the package browser.
         if compact:
+            self._epub_advanced_left.hide()
+            self._epub_advanced_right.hide()
+            self._epub_compact_view.show()
             self._refresh_compact_epub_summary()
+        else:
+            self._epub_compact_view.hide()
+            self._epub_advanced_left.show()
+            self._epub_advanced_right.show()
 
     def _sync_compact_epub_mode_to_advanced(self, _index: int = -1) -> None:
         vertical = self._compact_mode_combo.currentData() == "vertical"
@@ -1118,11 +1130,10 @@ class EPUBTab(QWidget):
 
     def _set_build_running(self, running: bool) -> None:
         self._build_running = bool(running)
-        if hasattr(self, "_build_btn"):
-            self._build_btn.setEnabled(not self._build_running)
-            self._build_btn.setText("正在生成…" if self._build_running else "生成 EPUB")
-        if hasattr(self, "_refresh_btn"):
-            self._refresh_btn.setEnabled(not self._build_running)
+        for button in (self._build_btn, self._compact_build_btn):
+            button.setEnabled(not self._build_running)
+            button.setText("正在生成…" if self._build_running else "生成 EPUB")
+        self._refresh_btn.setEnabled(not self._build_running)
 
     def set_page_manager_assets(self, page_images, page_overrides) -> None:
         """Mirror Page Manager's currently visible cover into EPUB immediately."""
@@ -1159,14 +1170,29 @@ class EPUBTab(QWidget):
         if label is None:
             return
         path = self._effective_cover_path()
-        if path and Path(path).is_file():
-            pixmap = QPixmap(path)
+        try:
+            stamp = Path(path).stat().st_mtime_ns if path else None
+        except OSError:
+            stamp = None
+        if stamp is not None:
+            key = (path, stamp, label.devicePixelRatioF())
+            if key == getattr(self, "_cover_cache_key", None) and label.pixmap() is not None and not label.pixmap().isNull():
+                return
+            reader = QImageReader(path)
+            reader.setAutoTransform(True)
+            bounds = label.size() * label.devicePixelRatioF()
+            if reader.size().isValid():
+                reader.setScaledSize(reader.size().scaled(bounds, Qt.KeepAspectRatio))
+            pixmap = QPixmap.fromImage(reader.read())
             if not pixmap.isNull():
-                label.setPixmap(pixmap.scaled(150, 210, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-                label.setText("")
+                pixmap = pixmap.scaled(bounds, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                pixmap.setDevicePixelRatio(label.devicePixelRatioF())
+                self._cover_cache_key = key
+                label.setPixmap(pixmap)
                 label.setStyleSheet(f"background:{CARD};border:1px solid {BORDER};border-radius:8px;")
                 label.setToolTip(f"页面管理封面：{Path(path).name}")
                 return
+        self._cover_cache_key = None
         label.setPixmap(QPixmap())
         label.setText("封面\n未设置")
         label.setStyleSheet(

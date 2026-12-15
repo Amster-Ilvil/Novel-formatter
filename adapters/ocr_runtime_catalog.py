@@ -346,7 +346,9 @@ def _model_cache_ready(component_id: str) -> tuple[bool, str]:
         ready = ruby._source_tree_ready(source) and ruby._linedetect_path(source).is_file() and ruby._ready_backend(source) == "onnx"
         return (True, "检测到完整新版 findtextCenterNet Ruby ONNX（c1061f171e11）") if ready else (False, "新版 Ruby ONNX 源码/权重/linedetect 未准备完整；旧模型不再可用")
     if component_id == "manga_48px":
-        cache = ROOT / ".model-cache" / "manga-48px-ar"
+        # Resolve the same offline directory as Manga48pxSession and the inspector.
+        from utils.model_inventory import manga_48px_cache_dir
+        cache = manga_48px_cache_dir()
         model = cache / "ocr_ar_48px.ckpt"
         dictionary = cache / "alphabet-all-v7.txt"
         part = cache / "ocr_ar_48px.ckpt.part"
@@ -365,9 +367,9 @@ def _model_cache_ready(component_id: str) -> tuple[bool, str]:
         return False, "环境已安装，但 48px AR 权重尚未下载完整"
 
     if component_id == "hayai_ocr_supernova":
-        from adapters.hayai_ocr_adapter import _onnx_assets_ready, HAYAI_ONNX_MODEL_DIR
+        from adapters.hayai_ocr_adapter import _onnx_assets_ready, _resolved_model_cache
         if _onnx_assets_ready():
-            return True, f"Hayai v2.7 ONNX INT8 权重和配置齐全（{HAYAI_ONNX_MODEL_DIR}）"
+            return True, f"Hayai v2.7 ONNX INT8 权重和配置齐全（{_resolved_model_cache().resolve()}）"
         return False, "Hayai v2.7 ONNX INT8 权重或配置不完整"
 
     if component_id == "ndlocr_lite":

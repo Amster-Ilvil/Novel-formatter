@@ -1082,6 +1082,157 @@ def _auto_choose(
     return top_idx, confidence, reason, tuple(dict.fromkeys(warning_values))
 
 
+# Count agreement on distinct pages, not hits in one repeated chant.  This is
+# an in-memory index over raw main-engine observations, never the fused draft.
+_KANA_WORD = re.compile(r"[ァ-ヺー]+")
+_KANA_GLYPH = re.compile(r"[ァ-ヺー]")
+
+
+def _two_main_models(labels: Sequence[str]) -> tuple[int, ...]:
+    mains = tuple(i for i, label in enumerate(labels)
+                  if "分歧复核" not in str(label) and "review" not in str(label).casefold())
+    if len(mains) != 2 or any(not str(labels[i] or "").strip() for i in mains):
+        return ()
+    families = {"hayai" if "hayai" in str(labels[i]).casefold()
+                else model_family(labels[i]) for i in mains}
+    return mains if len(families) == 2 else ()
+
+
+def _context_eligible(row: MultiOcrRow, mains: tuple[int, ...]) -> bool:
+    return bool(mains and row.page and row.page > 0 and row.column_ids
+                and row.block_type in {"paragraph", "dialogue"}
+                and not (row.atomic or row.alignment_repaired or row.source_correction_resolved
+                         or row.historical_resolution_reason)
+                and max(mains) < len(row.texts)
+                and not set(mains).intersection(row.consensus_seeded_models or ()))
+
+
+def _agreed_kana_pages(rows: Sequence[MultiOcrRow], mains: tuple[int, ...]) -> dict[str, set[int]]:
+    pages: dict[str, set[int]] = {}
+    if not mains:
+        return pages
+    a, b = mains
+    for row in rows:
+        if not _context_eligible(row, mains):
+            continue
+        text = row.texts[a]
+        if not text or text != row.texts[b] or _contains_hard_placeholder(text):
+            continue
+        for match in _KANA_WORD.finditer(text):
+            word = match.group()
+            if 3 <= len(word) <= 32:
+                pages.setdefault(word, set()).add(row.page)
+    return pages
+
+
+def _prefer_agreed_spelling(row: MultiOcrRow, mains: tuple[int, ...], selected: int,
+                            pages: Mapping[str, set[int]]) -> tuple[int, str] | None:
+    """Rank only existing whole main candidates. Never normalize, splice or approve."""
+    if not pages or selected not in mains or not _context_eligible(row, mains):
+        return None
+    other = mains[1] if selected == mains[0] else mains[0]
+    current, alternate = row.texts[selected], row.texts[other]
+    if (not current or not alternate or len(current) != len(alternate)
+            or _contains_hard_placeholder(current) or line_quality(alternate).warnings):
+        return None
+    changes = [i for i, pair in enumerate(zip(current, alternate)) if pair[0] != pair[1]]
+    if len(changes) != 1:
+        return None
+    i = changes[0]
+    if not _KANA_GLYPH.fullmatch(current[i]) or not _KANA_GLYPH.fullmatch(alternate[i]):
+        return None
+    for match in _KANA_WORD.finditer(alternate):
+        if not match.start() <= i < match.end():
+            continue
+        word = match.group()
+        original = current[match.start():match.end()]
+        support = len(pages.get(word, set()) - {row.page})
+        if (support >= 3 and original not in pages and len(word.strip("ー")) >= 3
+                and any({current[i], alternate[i]} == set(pair)
+                        for pair in ("ァア", "ィイ", "ゥウ", "ェエ", "ォオ", "ャヤ", "ュユ", "ョヨ", "ッツ"))):
+            return other, f"同书另有 {support} 页两主模型逐字一致的片假名拼写；仅替换暂定候选，仍须看图裁决"
+    return None
+
+
+# A review OCR can legitimately lose punctuation at a physical boundary.
+# These comparison-only windows never strip the kana long vowel mark (ー),
+# digits, combining marks, whitespace or arbitrary Unicode symbols.
+_REVIEW_PUNCT = str.maketrans("", "", "。、，,.？！?!「」『』…‥―—─")
+_JP_GLYPH = re.compile(r"[ぁ-ゖァ-ヺ一-鿿々]")
+
+
+def _local_review_choice(row: MultiOcrRow, labels: Sequence[str], mains: tuple[int, ...],
+                         review_indices: set[int], selected: int,
+                         pages: Mapping[str, set[int]]) -> tuple[int, str] | None:
+    """Corroborate all disputed glyphs in one original main sentence, not a vote."""
+    if (not _context_eligible(row, mains) or selected not in mains or len(review_indices) != 1
+            or row.consensus_seeded_models or not row.is_conflict):
+        return None
+    review = next(iter(review_indices))
+    if review >= len(row.texts) or len(labels) != len(row.texts):
+        return None
+    if len({"hayai" if "hayai" in str(label).casefold() else model_family(label)
+            for label in labels}) != 3:
+        return None
+    if any(not text or _contains_hard_placeholder(text) for text in row.texts):
+        return None
+    spelling = _prefer_agreed_spelling(row, mains, selected, pages)
+    if spelling:
+        return spelling
+    other = mains[1] if selected == mains[0] else mains[0]
+    current, better, evidence = [row.texts[k] for k in (selected, other, review)]
+    if len(current) != len(better) or line_quality(better).warnings:
+        return None
+    # Require every *raw* change to be a Japanese character substitution.
+    # In particular, the main candidates must agree on punctuation and length.
+    diffs = [i for i, (a, b) in enumerate(zip(current, better)) if a != b]
+    if not 1 <= len(diffs) <= 4 or any(
+        not _JP_GLYPH.fullmatch(value[i]) for i in diffs for value in (current, better)
+    ):
+        return None
+    # If a 48px reading is already a complete two-way bridge, it is
+    # *not* synthetic: each main corroborates the other main's lone error.
+    # Reject unknown third spellings, mismatched punctuation and short rows.
+    if (len(diffs) == 2 and 0 < diffs[0] and diffs[-1] < len(current) - 1
+            and len(current) >= 12 and len(evidence) == len(current)
+            and model_family(labels[review]) == "manga48_ar"
+            and not line_quality(evidence).warnings
+            and all(sum(x != y for x, y in zip(evidence, t)) == 1 for t in (current, better))):
+        return review, "48px 原句与两主候选各差一字且逐处有主候选佐证，未拼接；仅暂定，仍须看图裁决"
+    # A remote recognizer can share systematic kana errors. Do not infer
+    # grammar or change an attested katakana spelling from such evidence.
+    if any("ぁ" <= current[i] <= "ゖ" and "ぁ" <= better[i] <= "ゖ" for i in diffs):
+        return None
+    for token in _KANA_WORD.finditer(current):
+        if token.group() in pages and any(token.start() <= i < token.end() for i in diffs):
+            return None
+    current, better, evidence = (t.translate(_REVIEW_PUNCT) for t in (current, better, evidence))
+    if len(better) < 6 or len(diffs) * 5 > len(better):
+        return None
+    if evidence == better:
+        return other, "独立复核正文一致，仅标点不同；保留主模型整句暂定，仍须看图裁决"
+    if evidence == current or max(len(better), len(evidence)) > 512:
+        return None
+    alignment = SequenceMatcher(None, better, evidence, autojunk=False)
+    if alignment.ratio() < .87:
+        return None
+    # Disallow isolated glyph coincidence and ambiguously repeated context.
+    # Every difference must fit inside an exact, unique, aligned five-glyph
+    # window. A disagreement elsewhere cannot lend support to another window.
+    blocks = alignment.get_matching_blocks()
+    for pos, (a, b) in enumerate(zip(current, better)):
+        if a == b:
+            continue
+        lo = min(max(0, pos - 2), len(better) - 5)
+        hi = lo + 5
+        part = better[lo:hi]
+        if (not any(block.a <= lo and hi <= block.a + block.size for block in blocks)
+                or current[lo:hi] in evidence
+                or any(text.find(part) != text.rfind(part) for text in (better, evidence))):
+            return None
+    return other, "独立复核逐处支持主模型差字，其他位置仍有分歧；保留整句暂定，仍须看图裁决"
+
+
 def _finalize_comparison(comparison: MultiOcrComparison) -> MultiOcrComparison:
     """Finalize whole-sentence OCR comparison without evidence-level fusion.
 
@@ -1108,6 +1259,12 @@ def _finalize_comparison(comparison: MultiOcrComparison) -> MultiOcrComparison:
     high_entropy_rows = 0
     from engine.consensus_entropy import calculate_consensus_entropy
     book_ngram_profile = _book_ngram_profile(comparison.rows)
+    mains = _two_main_models(comparison.labels) if (
+        comparison.alignment_mode == "column_id_consensus"
+        and comparison.native_geometry_audit.get("shared_column_geometry")
+        and len(comparison.labels) == 3
+    ) else ()
+    agreed_pages = _agreed_kana_pages(comparison.rows, mains)
 
     for index, row in enumerate(comparison.rows):
         row.index = index
@@ -1202,6 +1359,23 @@ def _finalize_comparison(comparison: MultiOcrComparison) -> MultiOcrComparison:
                 warnings = tuple(dict.fromkeys((*warnings, guard_reason)))
             if row.is_conflict:
                 confidence = min(confidence, .85)
+            for audit in comparison.native_geometry_audit["shared_column_geometry"].values():
+                edges = audit.get("recovered_boundary_conflicts", {})
+                if any(cid in row.column_ids or prev in row.column_ids for cid, prev in edges.items()):
+                    note = "短列补框后与前列末字有重复分歧；请并排复核两列，不自动删字"
+                    warnings = tuple(dict.fromkeys((*warnings, note)))
+                    reason += "；" + note
+                    row.local_reocr_recommended = True
+                    confidence = min(confidence, .58)
+                    break
+            if mains and not row.local_reocr_recommended and not guard_reason:
+                advisory = _local_review_choice(row, comparison.labels, mains, review_only_indices,
+                                                choice, agreed_pages)
+                if advisory:
+                    choice, note = advisory
+                    reason += "；" + note
+                    warnings = tuple(dict.fromkeys((*warnings, note)))
+                    confidence = min(confidence, .58)
         row.chosen_index = choice
         row.confidence = confidence
         row.reason = reason

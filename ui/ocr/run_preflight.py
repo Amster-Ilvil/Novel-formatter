@@ -40,6 +40,7 @@ class OcrRunPreflight:
     narrow_single_column_batch: bool
     issue: OcrPreflightIssue | None = None
     findtext_body_enabled: bool = False
+    automatic_column_engine: str = ""
 
     @property
     def role_index(self) -> dict[str, int]:
@@ -50,6 +51,30 @@ def _crop_tuple(value):
     if value is None:
         return None
     return tuple(float(item) for item in value[:4])
+
+
+def _automatic_column_engine(mode, role_plan, engine_ids) -> str:
+    """Native JA physical columns can derive bounds from an uncropped scan.
+
+    A page engine alone or a native review slot must not bypass the fixed
+    region requirement for other column engines. The page model continues
+    to receive its original full page, never a fabricated full-height ROI.
+    """
+    if mode != "ja_vertical":
+        return ""
+    native = {"hayai_ocr", "manga_48px"}
+    if role_plan is None:
+        return engine_ids[0] if len(engine_ids) == 1 and engine_ids[0] in native else ""
+    primary = ""
+    for role, engine in role_plan.selected_roles:
+        if role in {"page", "page2", "page3"}:
+            if engine not in {"ndlocr_lite", "screen_ai"}:
+                return ""
+        elif engine not in native:
+            return ""
+        elif role in {"column", "sentence"} and not primary:
+            primary = engine
+    return primary
 
 
 def build_run_preflight(tab) -> OcrRunPreflight:
@@ -201,7 +226,14 @@ def build_run_preflight(tab) -> OcrRunPreflight:
         if multi_role_plan is not None
         else (tab._column_split_check.isChecked() and not narrow_single_column_batch)
     )
-    if issue is None and fixed_crop_required and fixed_crop_rect is None:
+    automatic_column_engine = ""
+    eligible = ""
+    frame_check = getattr(tab, "_column_require_frame_check", None)
+    if issue is None and not no_inputs and fixed_crop_required and fixed_crop_rect is None:
+        eligible = _automatic_column_engine(ocr_mode, multi_role_plan, engine_ids)
+        if frame_check is not None and not frame_check.isChecked():
+            automatic_column_engine = eligible
+    if issue is None and fixed_crop_required and fixed_crop_rect is None and not automatic_column_engine:
         title = "日文列 OCR 必须先分列" if physical_column_required else "请先固定正文区域"
         detail = (
             "Hayai OCR 与 48px AR 使用物理列输入；多模型共享固定正文区域和右→左列几何。"
@@ -210,6 +242,8 @@ def build_run_preflight(tab) -> OcrRunPreflight:
             else "分列掩膜必须先在右侧预览图上拖框选定纯正文区域。\n"
                  "程序会保持整页尺寸，先遮住框外页眉/页脚，再逐列遮住其他文字。"
         )
+        if eligible:
+            detail += "\n若要对整页自动分列，可取消预览栏中“检测框”旁的“画框”勾选。"
         issue = OcrPreflightIssue(title, detail)
 
     # Preserve the original launch precedence: an empty runnable queue is
@@ -239,5 +273,6 @@ def build_run_preflight(tab) -> OcrRunPreflight:
         manga_48px_column_required=manga_48px_column_required,
         fixed_crop_rect=fixed_crop_rect,
         narrow_single_column_batch=narrow_single_column_batch,
+        automatic_column_engine=automatic_column_engine if issue is None else "",
         issue=issue,
     )

@@ -30,6 +30,9 @@ from core.project_workspace import ProjectWorkspaceManager
 QFileDialog = LocalizedFileDialog
 QMessageBox = LocalizedMessageBox
 
+# This gate runs for every event, not just file drops. Resolve Qt enums once.
+_DRAG_EVENTS = frozenset((QEvent.DragEnter, QEvent.DragMove, QEvent.Drop, QEvent.DragLeave))
+
 
 class MainWindowControllerMixin:
 
@@ -940,8 +943,7 @@ class MainWindowControllerMixin:
         book-scale projects.
         """
         event_type = event.type()
-        drag_events = (QEvent.DragEnter, QEvent.DragMove, QEvent.Drop, QEvent.DragLeave)
-        if event_type in drag_events and self._is_own_widget(watched):
+        if event_type in _DRAG_EVENTS and self._is_own_widget(watched):
             if event_type == QEvent.DragLeave:
                 self._hide_drop_overlay()
                 return False
@@ -1097,9 +1099,13 @@ class MainWindowControllerMixin:
                 prefs = self._tab_system.current_preferences()
             manager = manager_for()
             if manager is not None:
+                # Saving a previewed preference or changing an OCR default must
+                # not restyle all already-mounted editors for a second time.
+                language = str(prefs.get("language") or LANG_ZH)
+                theme = str(prefs.get("appearance") or THEME_LIGHT)
                 manager.apply_preferences(
-                    language=str(prefs.get("language") or LANG_ZH),
-                    theme=str(prefs.get("appearance") or THEME_LIGHT),
+                    language=language if language != manager.language else None,
+                    theme=theme if theme != manager.theme else None,
                 )
         if hasattr(self, "_tab_system"):
             ocr_tab = self._lazy_workspace_if_loaded("ocr")
@@ -1187,7 +1193,7 @@ class MainWindowControllerMixin:
             self._schedule_section_activation()
 
     def _goto(self, idx: int):
-        """六主功能区统一切换；融合页签与侧栏高亮始终同步。"""
+        """七个主功能区统一切换；融合页签与侧栏高亮始终同步。"""
         try:
             idx = int(idx)
         except (TypeError, ValueError):

@@ -24,9 +24,14 @@ class OCRCompareProjectStateService:
 
     def set_project_package_dir(self, path) -> None:
         tab = self._tab
+        prior = getattr(tab, "_project_package_dir", "")
         tab._project_package_dir = str(path or "")
         if tab._project_package_dir:
             Path(tab._project_package_dir).mkdir(parents=True, exist_ok=True)
+        if prior != tab._project_package_dir and hasattr(tab, "_manual_headings"):
+            from ui.ocr.manual_chapter_dialog import load_controls
+            tab._manual_headings = []
+            load_controls(tab)
 
     def project_package_default(self, filename: str) -> str:
         tab = self._tab
@@ -95,10 +100,20 @@ class OCRCompareProjectStateService:
             "documents": [document.to_dict() for document in tab._documents],
             "labels": list(tab._labels),
             "comparison": tab._comparison,
+            # The fusion target is the authoritative writeback snapshot even
+            # when Ruby is disabled. Never create a second Ruby copy.
+            "fusion_reference_doc": (
+                tab._reference_doc.to_dict()
+                if tab._ruby_overlay_doc is None and
+                getattr(getattr(getattr(tab, "_reference_doc", None), "metadata", None), "source_engine", "") == "multi_ocr_fusion"
+                else None
+            ),
             "ruby_overlay_doc": (
                 tab._ruby_overlay_doc.to_dict() if tab._ruby_overlay_doc is not None else None
             ),
             "fusion_states": list(tab._fusion_states),
+            "manual_headings": copy.deepcopy(getattr(tab, "_manual_headings", [])),
+            "manual_heading_enabled": getattr(tab, "_manual_heading_enabled", False),
             "image_review_overrides": copy.deepcopy(tab._image_review_overrides),
             "canonical_source_decisions": [
                 copy.deepcopy(item) for item in tab._canonical_source_decisions.values()
@@ -133,6 +148,12 @@ class OCRCompareProjectStateService:
         comparison = MultiOcrComparison(rows=rows, **raw_comparison)
         ruby_payload = data.get("ruby_overlay_doc")
         ruby_doc = UnifiedDocument.from_dict(ruby_payload) if isinstance(ruby_payload, dict) else None
+        raw_reference = data.get("fusion_reference_doc")
+        reference = ruby_doc
+        if reference is None and isinstance(raw_reference, dict):
+            reference = UnifiedDocument.from_dict(raw_reference)
+            if reference.metadata.source_engine != "multi_ocr_fusion":
+                raise ValueError("原始融合快照不是多模型融合稿")
         restored_states = []
         for item in list(data.get("fusion_states") or []):
             if not isinstance(item, dict):
@@ -173,7 +194,10 @@ class OCRCompareProjectStateService:
             "labels": labels,
             "comparison": comparison,
             "ruby_doc": ruby_doc,
+            "fusion_reference_doc": reference,
             "fusion_states": restored_states,
+            "manual_headings": copy.deepcopy(data.get("manual_headings") or []),
+            "manual_heading_enabled": data.get("manual_heading_enabled") is True,
             "image_review_overrides": copy.deepcopy(data.get("image_review_overrides") or {}),
             "canonical_source_decisions": decisions,
             "source_correction_import_history": copy.deepcopy(data.get("source_correction_import_history") or []),
@@ -203,9 +227,11 @@ class OCRCompareProjectStateService:
                 "labels": labels,
                 "comparison": comparison,
                 "source_texts": list(state.get("source_texts") or []),
-                "fused": ruby_doc,
+                "fused": state.get("fusion_reference_doc") or ruby_doc,
                 "ruby_enabled": ruby_doc is not None,
                 "restored_fusion_states": restored_states,
+                "manual_headings": copy.deepcopy(state.get("manual_headings") or []),
+                "manual_heading_enabled": state.get("manual_heading_enabled") is True,
             })
             if len(restored_states) == len(tab._fusion_states):
                 tab._fusion_states = restored_states

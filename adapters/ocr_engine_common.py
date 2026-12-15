@@ -752,7 +752,7 @@ def run_ocr_engine(
                     "column_hard_left", "column_hard_right",
                     "ruby_candidate_boxes", "ruby_candidate_confidence",
                     "column_supplemental_boxes", "column_excluded_boxes",
-                    "column_ruby_guard_boxes", "column_full_height_slot",
+                    "column_ruby_guard_boxes", "column_full_height_slot", "column_short_recovery",
                     "column_ocr_empty", "column_requires_handwriting",
                     "preserve_empty_ocr_column", "preserve_ocr_item",
                     "column_manual_placeholder", "column_ocr_attempts",

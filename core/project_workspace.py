@@ -1287,6 +1287,69 @@ class ProjectWorkspaceManager:
         current = self.current_page_lineage_hash()
         return bool((not saved or not current or saved == current) and is_object_ref(raw.get("payload_ref")))
 
+    @staticmethod
+    def _rebind_fusion_pages(snapshot: dict, project: Path, lineage: str) -> None:
+        """Restore all copies of a local project page, including Ruby-off fusion.
+
+        Paths are metadata, not identities. A moved project must use its own
+        bytes even if the original project is still mounted. A copied stale
+        mtime/size cache must not bypass verification. Avoid rescanning the
+        same page for every OCR engine, and never rewrite the stored snapshot.
+        """
+        reference = snapshot.get("fusion_reference_doc")
+        if not isinstance(reference, dict):
+            return
+        documents = [d for d in [*snapshot.get("documents", ()), reference,
+                                 snapshot.get("ruby_overlay_doc")] if isinstance(d, dict)]
+        originals = {str(p.get("image_path") or "") for d in documents
+                     for p in (d.get("pages") or []) if isinstance(p, dict)}
+        project = project.resolve()
+        targets = {}
+        for original in sorted(originals):
+            normalized = "/" + original.replace("\\", "/").lstrip("/")
+            found = re.search(r"/(source/original|pages/source|pages/processed)/(.+)$", normalized)
+            if not found:
+                continue
+            bucket, suffix = found.groups()
+            if any(part in ("", ".", "..") or ":" in part for part in suffix.split("/")):
+                raise ValueError("原图路径无效，无法安全恢复融合快照。")
+            relative = bucket + "/" + suffix
+            target = project / relative
+            try:
+                # No symlink components, even within source/original.
+                if target.resolve(strict=True) != target or not target.is_file():
+                    raise ValueError("项目原图不是独立文件，无法恢复融合快照：" + relative)
+            except (OSError, RuntimeError) as exc:
+                raise ValueError("项目缺少原图，无法恢复融合快照：" + relative) from exc
+            if str(target) != original:
+                targets[original] = (relative, target)
+        if not targets:
+            return
+        state_path = project / PAGE_STATE_FILE
+        if not lineage or not state_path.is_file():
+            raise ValueError("缺少原图指纹，无法安全迁移融合快照。")
+        state = _require_workspace_schema(json.loads(state_path.read_text(encoding="utf-8")), PAGE_STATE_FILE)
+        if ProjectWorkspaceManager.page_lineage_hash_from_state(state) != lineage:
+            raise ValueError("原图页清单与融合快照不一致，无法恢复。")
+        fingerprints = {p.get("path"): p.get("sha256") for p in state.get("page_fingerprints", [])
+                        if isinstance(p, dict)}
+        verified = set()
+        for relative, target in targets.values():
+            if relative not in verified:
+                expected = fingerprints.get(relative)
+                if not expected or _sha256_file(target) != expected:
+                    raise ValueError("项目原图未通过内容校验，无法恢复融合快照：" + relative)
+                verified.add(relative)
+        # Update image citations only. Preserve all other fields and do not
+        # adopt an old package ticket (its fusion digest was path-bound).
+        for doc in documents:
+            for group in ("pages", "blocks"):
+                for item in doc.get(group) or ():
+                    if isinstance(item, dict):
+                        path = str(item.get("image_path") or "")
+                        if path in targets:
+                            item["image_path"] = str(targets[path][1])
+
     def load_multi_ocr_snapshot(self) -> dict:
         project = self._require_project()
         path = project / "artifacts" / "ocr" / "multi" / "latest.json"
@@ -1312,6 +1375,7 @@ class ProjectWorkspaceManager:
         # files inside the restored project's source directory, leaving the
         # immutable content-addressed object and OCR evidence text untouched.
         snapshot = dict(resolved)
+        self._rebind_fusion_pages(snapshot, project, saved)
         for document in list(snapshot.get("documents") or []) + [snapshot.get("ruby_overlay_doc")]:
             if isinstance(document, dict):
                 self._rebind_stage_image_paths(document, project, require_project_source=True)

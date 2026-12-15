@@ -572,6 +572,7 @@ class OCRTab(QWidget):
             "multi_parallel_first": True,
             "multi_sentence_speed": "role_scheduler",
             "column_split": checked("_column_split_check"),
+            "column_require_frame": checked("_column_require_frame_check", True),
             "column_isolation_mode": combo_data("_column_isolation_mode_combo", "mask"),
             "column_sensitivity": int_value("_column_sensitivity_spin", 55),
             "column_padding_percent": int_value("_column_padding_spin", 10),
@@ -672,6 +673,8 @@ class OCRTab(QWidget):
             requested = "ja_vertical"
         merged = dict(self._default_ocr_mode_state(requested))
         merged.update(state)
+        # An older project must not inherit a later opt-in from another book.
+        merged["column_require_frame"] = state.get("column_require_frame") is not False
         self._ocr_mode_states[requested] = merged
         self._ocr_mode = requested
         combo = getattr(self, "_ocr_mode_combo", None)
@@ -709,6 +712,7 @@ class OCRTab(QWidget):
                 "multi_parallel_first": True,
                 "multi_sentence_speed": "role_scheduler",
                 "column_split": False,
+                "column_require_frame": True,
                 "column_isolation_mode": "mask",
                 "column_sensitivity": 55,
                 "column_padding_percent": 10,
@@ -780,8 +784,19 @@ class OCRTab(QWidget):
             json.dumps(dict(state or {}), ensure_ascii=False, sort_keys=True),
         )
 
+    def _save_column_require_frame(self, enabled: bool) -> None:
+        mode = self._current_ocr_mode()
+        if mode != "ja_vertical":
+            return
+        # Save this preference without capturing unrelated unsaved controls.
+        state = dict(self._ocr_mode_states.get(mode) or {})
+        state["column_require_frame"] = bool(enabled)
+        self._ocr_mode_states[mode] = state
+        self._save_ocr_mode_state(mode, state)
+
     def _restore_ocr_mode_state(self, state: dict) -> None:
         state = dict(state or {})
+        state["column_require_frame"] = state.get("column_require_frame") is not False
         # Phase27 keeps the historical router keys readable, but the third main
         # slot is now a full-column pass.  Conflict-only OCR belongs to review1;
         # therefore old sentence-smart-router state is always disabled on restore.
@@ -981,6 +996,7 @@ class OCRTab(QWidget):
             ("_multi_early_consensus_check", "multi_early_consensus", True),
             ("_multi_parallel_first_check", "multi_parallel_first", False),
             ("_column_split_check", "column_split", False),
+            ("_column_require_frame_check", "column_require_frame", True),
             ("_preserve_ruby_check", "preserve_ruby", False),
             ("_findtext_body_check", "findtext_body", False),
             ("_column_ruby_filter_check", "column_auto_filter_ruby", True),
@@ -1548,6 +1564,19 @@ class OCRTab(QWidget):
                 except Exception:
                     pass
 
+    def _refresh_column_frame_eligibility(self) -> None:
+        frame = getattr(self, "_column_require_frame_check", None)
+        if frame is None:
+            return
+        from ui.ocr.run_preflight import _automatic_column_engine
+        multi = self._multi_ocr_check.isChecked()
+        plan = self._selected_multi_ocr_role_plan() if multi else None
+        engines = plan.selected_engines if multi else (self._selected_single_ocr_engine(),)
+        frame.setEnabled(bool(
+            (multi or self._column_split_check.isChecked())
+            and _automatic_column_engine(self._current_ocr_mode(), plan, engines)
+        ))
+
     def _update_multi_ocr_option_state(self, *_args):
         multi_enabled = bool(
             hasattr(self, "_multi_ocr_check") and self._multi_ocr_check.isChecked()
@@ -1599,6 +1628,7 @@ class OCRTab(QWidget):
                     "单模型专用：关闭时把原页直接交给所选 OCR 引擎；开启时按日文物理竖列识别。"
                     "极窄的已裁单列图会自动按单列处理，不会再被拆成多个假列。"
                 )
+        self._refresh_column_frame_eligibility()
         # Keep the column-settings panel available for multi-model geometry
         # parameters without changing the single-model checkbox state.
         column_settings = getattr(self, "_column_settings_widget", None)
@@ -2124,6 +2154,7 @@ class OCRTab(QWidget):
                 )
             return
         self._active_adapter = aid
+        self._refresh_column_frame_eligibility()
         # Do not mutate the single-model split checkbox when changing engines.
         # The checkbox is an explicit single-model input contract; multi-model
         # has its own role routing and internal shared geometry.
@@ -3278,6 +3309,8 @@ class OCRCompareTab(OCRCompareViewMixin, QWidget):
         # column identities so a later source realignment can safely reattach
         # them without overwriting any OCR model result.
         self._image_review_overrides: dict[str, dict] = {}
+        self._manual_headings: list[dict] = []
+        self._manual_heading_enabled = False
         self._fusion_widgets: dict[int, _FusionDecisionRow] = {}
         # Reuse recently visited decision rows instead of constructing/deleting
         # QTextEdit-rich cards on every single-card navigation step.
@@ -3487,6 +3520,8 @@ class OCRCompareTab(OCRCompareViewMixin, QWidget):
             "initial_payload": self._initial_payload,
             "ruby_overlay_doc": self._ruby_overlay_doc,
             "fusion_states": self._fusion_states,
+            "manual_headings": copy.deepcopy(self._manual_headings),
+            "manual_heading_enabled": self._manual_heading_enabled,
             "image_review_overrides": copy.deepcopy(self._image_review_overrides),
             "canonical_source_decisions": copy.deepcopy(self._canonical_source_decisions),
             "source_correction_import_history": copy.deepcopy(self._source_correction_import_history),
@@ -3514,6 +3549,9 @@ class OCRCompareTab(OCRCompareViewMixin, QWidget):
         self._initial_payload = state.get("initial_payload")
         self._ruby_overlay_doc = state.get("ruby_overlay_doc")
         self._fusion_states = list(state.get("fusion_states") or [])
+        self._manual_headings = copy.deepcopy(state.get("manual_headings") or [])
+        from ui.ocr.manual_chapter_dialog import load_controls
+        load_controls(self, state.get("manual_heading_enabled") is True)
         self._image_review_overrides = copy.deepcopy(state.get("image_review_overrides") or {})
         self._canonical_source_decisions = copy.deepcopy(state.get("canonical_source_decisions") or {})
         self._source_correction_import_history = copy.deepcopy(state.get("source_correction_import_history") or [])
@@ -3727,6 +3765,18 @@ class OCRCompareTab(OCRCompareViewMixin, QWidget):
         self._multi_result_load_pending = False
         self._suspended_multi_state = None
         documents = list(payload.get("documents") or [])[:6]
+        # Re-running the same source preserves session marks. Page identity
+        # is verified against original bytes again at export, not path alone.
+        def page_files(docs):
+            return {p.image_path for d in docs for p in getattr(d, "pages", ()) if p.image_path}
+        from ui.ocr.manual_chapter_dialog import load_controls
+        same_source = bool(page_files(documents)) and page_files(documents) == page_files(self._documents)
+        if "manual_headings" in payload:
+            self._manual_headings = copy.deepcopy(payload["manual_headings"])
+        elif not same_source:
+            self._manual_headings = []
+        previous = same_source and self._manual_heading_enabled
+        load_controls(self, payload.get("manual_heading_enabled", previous))
         comparison = payload.get("comparison")
         fused_doc = payload.get("fused")
         ruby_enabled = bool(
@@ -3749,7 +3799,7 @@ class OCRCompareTab(OCRCompareViewMixin, QWidget):
             # only copies the comparison on explicit destructive operations.
             "comparison": comparison,
             "source_texts": tuple(payload.get("source_texts") or ()),
-            "fused": ruby_overlay_doc,
+            "fused": fused_doc,
             "ruby_enabled": ruby_enabled,
             "targeted_retry_local_report": payload.get("targeted_retry_local_report"),
         }
@@ -4805,6 +4855,7 @@ class OCRCompareTab(OCRCompareViewMixin, QWidget):
             "comparison": self._initial_payload.get("comparison"),
             "source_texts": list(self._initial_payload.get("source_texts") or []),
             "fused": self._initial_payload.get("fused"),
+            "ruby_enabled": self._initial_payload.get("ruby_enabled", False),
         }
         self._load_results(payload)
         self._summary.setText(
@@ -5136,6 +5187,9 @@ class OCRCompareTab(OCRCompareViewMixin, QWidget):
         return self._source_correction_service._on_source_correction_error(token, title, message)
 
     def _export_model_source_correction_package(self):
+        from ui.ocr.full_review_exchange import route_marked_package
+        if route_marked_package(self):
+            return
         return self._source_correction_service._export_model_source_correction_package()
 
     def _on_source_correction_export_ready(self, token: int, result: object):
@@ -5161,6 +5215,9 @@ class OCRCompareTab(OCRCompareViewMixin, QWidget):
         return self._source_correction_service._replace_multi_source_workspace(documents, comparison, preserve_selection_records=preserve_selection_records, prepared=prepared, fusion_states=fusion_states)
 
     def _import_model_source_correction_result(self):
+        from ui.ocr.full_review_exchange import route_marked_package
+        if route_marked_package(self, importing=True):
+            return
         return self._source_correction_service._import_model_source_correction_result()
 
     def _on_source_correction_import_ready(self, token: int, result: object):
@@ -5871,6 +5928,7 @@ class MainWindow(MainWindowControllerMixin, QMainWindow):
         self._tab_system.settings_changed.connect(self._apply_system_settings)
         self._tab_system.ocr_runtime_check_requested.connect(self._run_system_ocr_runtime_check)
         self._ui_settings = QSettings(SystemSettingsTab.SETTINGS_ORG, SystemSettingsTab.SETTINGS_APP)
+        self._sidebar.bind_interface_preferences(self._tab_system)
         self._apply_system_settings(self._tab_system.current_preferences())
 
         from ui.navigation.page_header import PageHeader

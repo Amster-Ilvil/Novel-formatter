@@ -1,13 +1,16 @@
 """Recover page-model candidates from their original physical observations.
 
 A sentence projection's terminal-column storage is not a physical observation.
-Only unique, same-page, same-axis geometry can replace that projected view.
+Only unique, same-page geometry can replace that projected view. A horizontal
+observation requires independent evidence of an isolated numeric section.
 Original documents and native observations are immutable; no reference text used.
 """
 from __future__ import annotations
 from collections import defaultdict
 from dataclasses import replace
 import math
+import re
+import unicodedata
 
 
 def _box(value):
@@ -23,6 +26,59 @@ def _page_paths(doc):
     return {int(p.page_no): str(p.image_path or '') for p in doc.pages}
 
 
+def _digit_pair(text):
+    # Do not NFKC circled numbers, superscripts, letters or ordinal prefixes.
+    text = str(text or "").strip()
+    return unicodedata.normalize("NFKC", text) if re.fullmatch(r"[0-9０-９]{2}", text) else ""
+
+
+def _section_ink_region(block, region, cid, bounds):
+    """A vertical full-page slot conveys no horizontal ownership by itself."""
+    md = block.metadata or {}
+    if (not md.get("section_marker_atomic") or md.get("source_column_ids") != [cid]
+            or md.get("column_consensus_seeded") or any(md.get("source_column_consensus_seed_flags") or ())):
+        return None
+    label = _digit_pair(block.text)
+    geo = region.get("column_geometry") or {}
+    if not label or not isinstance(geo, dict) or not geo.get("full_height_slot"):
+        return None
+    audit = geo.get("short_recovery")
+    if not isinstance(audit, dict) or audit.get("method") != "isolated_baseline_pair":
+        return None
+    try:
+        [(a,b)] = geo["content_spans"]
+        top, bottom, a, b = map(int, (geo["top"], geo["bottom"], a, b))
+        width = int(geo["right"]) - int(geo["left"])
+    except (TypeError, KeyError, ValueError, OverflowError):
+        return None
+    if not (top <= a < b <= bottom and .45*width <= b-a <= 1.2*width):
+        return None
+    x,y,w,h = bounds
+    return label, (x, y+h*(a-top)/(bottom-top), w, h*(b-a)/(bottom-top))
+
+
+def _matching_horizontal_section(obs, a, slots, sections):
+    """Only match a complete, unique, independent two-digit label on the same baseline."""
+    label = _digit_pair(obs.get("text"))
+    if (not label or obs.get("type") not in ("paragraph", "section", "chapter")
+            or obs.get("text_direction") != "horizontal"):
+        return None
+    x,y,w,h = a
+    # Check geometry before text: equal-looking nearby numbers are not evidence.
+    touched = [cid for cid, (X,Y,W,H) in slots
+               if max(x,X) < min(x+w,X+W) and max(y,Y) < min(y+h,Y+H)]
+    if len(touched) != 1 or touched[0] not in sections:
+        return None
+    cid = touched[0]
+    expected, (X,Y,W,H) = sections[cid]
+    if label != expected:
+        return None
+    ox,oy = min(x+w,X+W)-max(x,X), min(y+h,Y+H)-max(y,Y)
+    if ox >= .80*max(w,W) and oy >= .78*max(h,H):
+        return cid
+    return None
+
+
 def geometry_view(primary, projected, primary_records, old_records):
     """Return (column records, audit) or None for unsupported legacy input.
 
@@ -35,7 +91,7 @@ def geometry_view(primary, projected, primary_records, old_records):
     if not meta.get('page_sentence_projection') or not isinstance(raw,list) or not raw: return None
     pp,sp=_page_paths(primary),_page_paths(projected)
     if not pp or not sp: return None
-    regions={}; duplicates=set()
+    regions={}; duplicates=set(); sections={}; restored_cells=set()
     for block in primary.blocks:
         for region in (block.metadata or {}).get('ocr_review_regions') or []:
             if not isinstance(region,dict): continue
@@ -46,6 +102,15 @@ def geometry_view(primary, projected, primary_records, old_records):
             b=_box(region.get('bbox'))
             if b is None or page<=0: continue
             if cid in regions and regions[cid]!=(page,b): duplicates.add(cid)
+            geo = region.get("column_geometry")
+            recovery = geo.get("short_recovery") if isinstance(geo, dict) else None
+            if isinstance(recovery, dict) and recovery.get("method") == "same_page_glyph":
+                restored_cells.add(cid)
+            section = _section_ink_region(block, region, cid, b)
+            if cid in regions and sections.get(cid) != section:
+                duplicates.add(cid)
+            if section:
+                sections[cid] = section
             regions[cid]=(page,b)
     primary_ids={r.column_id for r in primary_records}
     if len(primary_ids.intersection(regions)-duplicates) < .80*len(primary_ids): return None
@@ -54,8 +119,8 @@ def geometry_view(primary, projected, primary_records, old_records):
         if cid not in regions: continue
         page,b=regions[cid]
         if not pp.get(page) or pp.get(page)!=sp.get(page): continue
-        # Full-height masked-column regions are vertical slots.  Do not attempt
-        # a horizontal or mixed-axis projection from these coordinates.
+        # These are vertical slots. The special two-digit path below also
+        # requires an independently established, short horizontal ink extent.
         if b[3]<2*b[2]: continue
         page_regions[page].append((cid,b))
     by_page=defaultdict(list)
@@ -82,6 +147,10 @@ def geometry_view(primary, projected, primary_records, old_records):
                     if not .55<=w/W<=1.8 or ox/min(w,W)<.70 or abs(x+w/2-X-W/2)>.45*W or oy/h<.88:continue
                     score=ox/max(w,W)-abs(x+w/2-X-W/2)/max(W,w)*.20
                     cand.append((score,cid))
+            if a is not None and sections and obs.get("text_direction") == "horizontal":
+                matched = _matching_horizontal_section(obs, a, page_regions[page], sections)
+                if matched is not None:
+                    cand.append((1.0, matched))
             cand.sort(reverse=True)
             if not cand or (len(cand)>1 and cand[0][0]-cand[1][0]<.18):
                 unmatched.append({'page':page,'observation_index':idx,'id':str(obs.get('id') or ''),'reason':'unmapped_or_ambiguous'});continue
@@ -91,6 +160,8 @@ def geometry_view(primary, projected, primary_records, old_records):
             for idx,obs in observations:unmatched.append({'page':int(obs['page']),'observation_index':idx,'id':str(obs.get('id') or ''),'reason':'multiple_observations_one_column'})
             continue
         idx,obs=observations[0];mapped[cid]=str(obs['text']);sources[cid]={'page':int(obs['page']),'observation_index':idx,'id':str(obs.get('id') or '')}
+        if obs.get("text_direction") == "horizontal":
+            sources[cid]["binding"] = "isolated_numeric_section"
     # Once a real native snapshot and physical geometry exist, even zero safe
     # matches are an auditable result, never a reason to restore unsafe votes.
     old={r.column_id:r for r in old_records}; result={}
@@ -106,6 +177,20 @@ def geometry_view(primary, projected, primary_records, old_records):
             # provide automatic page-model votes in this geometry view.
             result[cid]=replace(r,text='',confidence=0.,terminal=False)
     audit={'mode':'same_page_unique_column_geometry','mapped_columns':len(mapped),'covered_pages':len(covered_pages),'unmatched_observations':unmatched,'column_sources':sources,'source_observations':len(raw),'empty_columns':len(result)-len(mapped)}
+    # Preserve disagreement at a restored cell boundary, even where two
+    # engines share a common crop. This never edits a legitimate repetition.
+    conflicts = {}
+    if restored_cells:
+        for lead, tail in zip(primary_records, primary_records[1:]):
+            l, r = lead.column_id, tail.column_id
+            if (r not in restored_cells or l not in mapped or r not in mapped
+                    or lead.page != tail.page or lead.consensus_seeded or tail.consensus_seeded):
+                continue
+            if (mapped[r] == tail.text and mapped[l] and tail.text
+                    and lead.text == mapped[l] + tail.text[:1]):
+                conflicts[r] = l
+    if conflicts:
+        audit["recovered_boundary_conflicts"] = conflicts
     return result,audit
 
 
@@ -234,6 +319,12 @@ def review_documents(documents):
             # visible and unbound, not silently omitted.
             text=str(r.text or '')
             block=Block(type=parent.type,text=text,page=page,bbox=BoundingBox(*bbox) if bbox else None,reading_order=order,confidence=0. if not text or '□' in text or '�' in text else r.confidence,ocr_raw=text,id=column_evidence_id(parent.id,r.column_id),text_direction='vertical' if bbox and bbox[3]>=2*bbox[2] else parent.text_direction,metadata={'column_id':r.column_id,'column_consensus_seeded':r.consensus_seeded,'shared_column_parent_block_id':str(parent.id),'shared_column_physical_view':True})
+            geom=reg.get('column_geometry')
+            if isinstance(geom,dict):
+                for key in ('full_height_slot','ruby_guard_boxes','supplemental_boxes','short_recovery','content_spans'):
+                    if key in geom:
+                        name='black_ink_content_spans' if key=='content_spans' else 'column_'+key
+                        block.metadata[name]=copy.deepcopy(geom[key])
             if not text or '□' in text or '�' in text:block.metadata['recognition_error']='missing_or_rejected_physical_column'
             if md.get('sentence_context_reocr_applied') or md.get('sentence_context_reocr_accepted'):
                 block.metadata['shared_column_parent_context_candidate']=str(parent.text or '')

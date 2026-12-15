@@ -94,7 +94,7 @@ def export_from_workspace(workspace, output, cache_dir):
     return {**report, 'locked_workspace': str(locked), 'ai_package': str(output)}
 
 
-def export_standalone_zip(documents, output, *, cache_dir, fusion_target, local_project=None, prepare_local=True):
+def export_standalone_zip(documents, output, *, cache_dir, fusion_target, local_project=None, prepare_local=True, manual_headings=None):
     from engine.full_review_workspace import export_zip
     if Path(output).exists():
         raise FileExistsError(output)
@@ -103,5 +103,5 @@ def export_standalone_zip(documents, output, *, cache_dir, fusion_target, local_
     with tempfile.TemporaryDirectory(prefix='nf-standalone-review-') as temp:
         original = Path(temp) / 'original.zip'
         export_zip(documents, original, fusion_target=fusion_target,
-                   local_project=local_project, prepare_local=prepare_local)
+                   local_project=local_project, prepare_local=prepare_local, manual_headings=manual_headings)
         return export_from_workspace(original, output, cache_dir)

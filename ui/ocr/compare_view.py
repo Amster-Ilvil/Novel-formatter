@@ -63,6 +63,9 @@ class OCRCompareViewMixin:
             toggle.setText('切到裁片' if full_active else '切到全页')
         mounted = getattr(self, '_mounted_reference_row', None)
         if mounted is not None:
+            # A delayed crop may arrive after a page or mode change. Keep
+            # only one evidence pane visible even after that async callback.
+            mounted._reference_preview.setProperty("nfPageEvidenceActive", full_active)
             mounted._reference_preview.setVisible(decision and not full_active and bool(mounted._reference_path))
 
     def _step_page_column(self, direction: int) -> None:
@@ -1530,6 +1533,9 @@ class OCRCompareViewMixin:
         if hasattr(self, "_next_group_btn"):
             self._next_group_btn.setText("下一分歧 →")
         self._image_review_overrides = {}
+        self._manual_headings = []
+        from ui.ocr.manual_chapter_dialog import sync_controls
+        sync_controls(self, False)
         self._page_nav_index = None
         self._page_nav_index_key = None
         self._page_nav_last_row = -1

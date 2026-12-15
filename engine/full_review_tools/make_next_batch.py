@@ -32,7 +32,15 @@ def make(root,ledger,out,count=10,*,priority=False):
   z.writestr('pages.jsonl',''.join(json.dumps(p,ensure_ascii=False)+'\n' for p in pages));z.writestr('prior_partial_decisions.jsonl',''.join(json.dumps(p,ensure_ascii=False)+'\n' for p in prior))
   z.writestr('batch_manifest.json',json.dumps({'schema':'nf_review_batch_v2','workspace_manifest_sha256':digest,'pages':[p['page'] for p in pages],'existing_partial_pages':[x['page'] for x in prior],'electronic_reference_included':False,'selection':'risk_priority' if priority else 'page_order'},ensure_ascii=False,indent=2))
   z.writestr('revision_authorizations_template.json',json.dumps({p['page']:p['previous_decision_sha256'] for p in prior},ensure_ascii=False,indent=2))
-  z.write(Path(__file__).with_name('GPT_PROMPT.txt') if __package__ else root/'GPT_PROMPT.txt','GPT_PROMPT.txt')
+  manual=[u['manual_heading']['crop'] for p in pages for u in p['unassigned'] if 'manual_heading' in u]
+  z.write(Path(__file__).with_name('GPT_PROMPT.txt') if __package__ and not manual else root/'GPT_PROMPT.txt','GPT_PROMPT.txt')
+  if not __package__ and manual:
+   import re
+   for name in sorted(set(manual)):
+    if not re.fullmatch(r'ai_review/glyphs/[0-9a-f]{32}\.png',name):raise ValueError('invalid heading crop')
+    path=(root/name).resolve()
+    if not path.is_relative_to(root.resolve()):raise ValueError('invalid heading path')
+    z.write(path,name)
   if __package__:
    from .compact_ai import compact_page
    from .publication_ai import build_view

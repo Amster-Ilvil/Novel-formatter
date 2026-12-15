@@ -692,7 +692,9 @@ class _FusionDecisionRow(QFrame):
         self._reference_path = path
         available = bool(path and self._reference_preview_text.set_image_path(path))
         self._reference_open.setEnabled(available)
-        self._reference_preview.setVisible(available and self._reference_enabled)
+        self._reference_preview.setVisible(
+            available and self._reference_enabled and not self._reference_preview.property("nfPageEvidenceActive")
+        )
         if not available:
             self._reference_preview_text.clear_image("此句没有可定位的参考裁片，请在图文对照查看源页。")
 

@@ -1,16 +1,18 @@
 from __future__ import annotations
 
-import sys
 from functools import partial
 from pathlib import Path
 
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QStackedWidget, QSizePolicy, QPushButton, QButtonGroup
-from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtCore import Qt, Signal, QSize, QSignalBlocker
 from PySide6.QtGui import QCursor, QIcon
 
 from PySide6.QtWidgets import QLabel, QHBoxLayout
+from ui.common.editor_controls import NoWheelComboBox
+from ui.localization import LANG_ZH, LANG_JA, LANG_EN
+from ui.theme_palette import THEME_LIGHT, THEME_DARK
 from ui.theme.tokens import (
-    BG, SIDEBAR_BG, CARD, BORDER, ACC, INK, MUTED, DISABLED_FG, CLICKABLE_HOVER, HERO_A, HERO_B,
+    BG, SIDEBAR_BG, CARD, BORDER, ACC, ACC_TEXT, INK, MUTED, SURFACE, DISABLED_FG, CLICKABLE_HOVER, HERO_A, HERO_B,
 )
 from ui.design.components import DesignBrandLabel, DesignNavButton, tinted_svg_icon
 from ui.design.metrics import SIDEBAR_WIDTH, SIDEBAR_PAD_X, SIDEBAR_PAD_TOP, SIDEBAR_ITEM_GAP, SIDEBAR_BRAND_GAP
@@ -197,6 +199,8 @@ class Sidebar(QWidget):
         layout.addSpacing(SIDEBAR_BRAND_GAP)
 
         self._buttons: list[DesignNavButton] = []
+        self._route_group = QButtonGroup(self)
+        self._route_group.setExclusive(True)
         icon_root = Path(__file__).resolve().parents[2] / "assets" / "ui_icons"
         for icon_name, label in self.ITEMS:
             btn = DesignNavButton(label)
@@ -219,38 +223,95 @@ class Sidebar(QWidget):
             idx = len(self._buttons)
             btn.setToolTip(f"{label}（{primary_navigation_shortcut_label(idx)}）")
             btn.clicked.connect(partial(self._on_click, idx))
-            layout.addWidget(btn)
+            self._route_group.addButton(btn, idx)
+            if idx == SECTION_SYSTEM:
+                # Preserve the keyboard command and stable page index, not a
+                # left-rail entry. Explicitly hide this parented compatibility handle.
+                btn.setParent(self)
+                btn.hide()
+            else:
+                layout.addWidget(btn)
             self._buttons.append(btn)
 
-        self._buttons[0].setChecked(True)
+        self.select(SECTION_WORKSPACE)
         layout.addStretch(1)
 
-        command_btn = DesignNavButton("命令")
-        command_btn.setCheckable(False)
-        command_btn.setAutoExclusive(False)
-        command_shortcut = "⌘K" if sys.platform == "darwin" else "Ctrl+K"
-        command_btn.setToolTip(f"命令面板（{command_shortcut}）")
-        command_btn.clicked.connect(self.command_palette_requested.emit)
-        command_icon = icon_root / "command.svg"
-        if command_icon.exists():
-            icon = QIcon()
-            dim = _tinted_icon(command_icon, "#6F829B")
-            bright = _tinted_icon(command_icon, ACC)
-            icon.addFile(dim, QSize(18, 18), QIcon.Mode.Normal, QIcon.State.Off)
-            icon.addFile(bright, QSize(18, 18), QIcon.Mode.Normal, QIcon.State.On)
-            command_btn.setIcon(icon)
-            command_btn.setIconSize(QSize(18, 18))
-        # Phase 26: keep command discovery visible while preserving the clean
-        # reference rail.  The preceding stretch anchors this tertiary row at
-        # the bottom instead of mixing it with the seven primary sections.
-        command_btn.setVisible(True)
-        layout.addWidget(command_btn)
-        self._command_palette_button = command_btn
+        self._build_preferences(layout)
+
+    def _build_preferences(self, layout: QVBoxLayout) -> None:
+        themes = QWidget(self)
+        themes.setObjectName("sidebarThemes")
+        themes.setStyleSheet(
+            f"QWidget#sidebarThemes{{background:{SURFACE};border:none;border-radius:10px;}}"
+        )
+        theme_layout = QHBoxLayout(themes)
+        theme_layout.setContentsMargins(3, 3, 3, 3)
+        theme_layout.setSpacing(2)
+        self._light_button = QPushButton("浅色", themes)
+        self._dark_button = QPushButton("深色", themes)
+        for button, name in ((self._light_button, "sidebarLight"), (self._dark_button, "sidebarDark")):
+            button.setObjectName(name)
+            button.setStyleSheet(
+                f"QPushButton{{background:{SURFACE};color:{MUTED};font-weight:500;"
+                "padding:0;border:1px solid transparent;border-radius:8px;min-height:26px;min-width:0;}"
+                f"QPushButton:hover{{color:{INK};background:{CLICKABLE_HOVER};}}"
+                f"QPushButton:checked{{background:{CARD};color:{ACC_TEXT};"
+                f"border-color:{BORDER};font-weight:600;}}"
+                f"QPushButton:focus{{border-color:{ACC};}}"
+            )
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            button.setFixedHeight(29)
+            button.setCursor(Qt.PointingHandCursor)
+            theme_layout.addWidget(button, 1)
+        self._light_button.setChecked(True)
+        layout.addWidget(themes)
+        self._language_combo = NoWheelComboBox(self)
+        self._language_combo.setObjectName("sidebarLanguage")
+        self._language_combo.setAccessibleName("界面语言")
+        self._language_combo.setProperty("nfNoTranslateItems", True)
+        self._language_combo.setCursor(Qt.PointingHandCursor)
+        for label, code in (("简体中文", LANG_ZH), ("日本語", LANG_JA), ("English", LANG_EN)):
+            self._language_combo.addItem(label, code)
+        layout.addWidget(self._language_combo)
+
+
+    def bind_interface_preferences(self, settings) -> None:
+        """Preview through Settings and persist *only* the chosen UI field."""
+        language, theme = settings._language_combo, settings._appearance_combo
+
+        def sync_controls():
+            with QSignalBlocker(self._language_combo):
+                self._language_combo.setCurrentIndex(self._language_combo.findData(language.currentData()))
+            dark = theme.currentData() == THEME_DARK
+            (self._dark_button if dark else self._light_button).setChecked(True)
+
+        def save_choice(combo, key, value):
+            index = combo.findData(value)
+            if index < 0:
+                return
+            # The settings combo's preview slot applies the live change, even
+            # when the settings page is hidden. Do not save unrelated edits.
+            combo.setCurrentIndex(index)
+            settings._settings.setValue(key, value)
+
+        sync_controls()
+        language.currentIndexChanged.connect(sync_controls)
+        theme.currentIndexChanged.connect(sync_controls)
+        self._language_combo.currentIndexChanged.connect(
+            lambda: save_choice(language, settings.LANGUAGE_KEY, self._language_combo.currentData())
+        )
+        self._light_button.clicked.connect(partial(save_choice, theme, settings.APPEARANCE_KEY, THEME_LIGHT))
+        self._dark_button.clicked.connect(partial(save_choice, theme, settings.APPEARANCE_KEY, THEME_DARK))
+
 
     def _on_click(self, idx: int):
-        self.section_changed.emit(idx)
+        if idx != self._selected_index:
+            self.section_changed.emit(idx)
+
 
     def select(self, idx: int):
         """程序化切换时同步高亮，不重复发出页面切换信号。"""
         if 0 <= idx < len(self._buttons):
+            self._selected_index = idx
             self._buttons[idx].setChecked(True)

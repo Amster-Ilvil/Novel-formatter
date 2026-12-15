@@ -124,6 +124,14 @@ def build_ocr_preview_panel(tab, top_row):
     self._preview_filename_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
     display_row.addWidget(self._preview_filename_lbl, 1)
 
+    self._column_require_frame_check = QCheckBox("画框")
+    self._column_require_frame_check.setObjectName("ocrPreviewRequireFrameToggle")
+    self._column_require_frame_check.setChecked(True)
+    self._column_require_frame_check.setToolTip(
+        "默认勾选，分列前须先框选正文。取消勾选后，日文竖排的 Hayai / 48px 可在未画框时逐页自动分列。已有手动画框始终优先。插图请在页面管理中标记。"
+    )
+    # Only explicit clicks persist an opt-in, never profile restoration.
+    self._column_require_frame_check.clicked.connect(self._save_column_require_frame)
     self._preview_detector_box_check = QCheckBox("检测框")
     self._preview_detector_box_check.setObjectName("ocrPreviewDetectorBoxToggle")
     self._preview_detector_box_check.setChecked(True)
@@ -133,6 +141,7 @@ def build_ocr_preview_panel(tab, top_row):
     self._preview_input_box_check.setObjectName("ocrPreviewInputBoxToggle")
     self._preview_input_box_check.setChecked(True)
     self._preview_input_box_check.setToolTip("显示或隐藏实线 OCR 输入框")
+    display_row.addWidget(self._column_require_frame_check)
     display_row.addWidget(self._preview_detector_box_check)
     display_row.addWidget(self._preview_input_box_check)
     colors_button = QPushButton("框线颜色")
@@ -177,6 +186,7 @@ def build_ocr_preview_panel(tab, top_row):
         input_color = input_box.name() if input_box.isValid() else INPUT_BOX_COLOR
         self._preview.set_overlay_colors(detector_color, input_color)
         _style_overlay_toggle(self._preview_detector_box_check, detector_color, Qt.DashLine)
+        self._column_require_frame_check.setStyleSheet(self._preview_detector_box_check.styleSheet())
         _style_overlay_toggle(self._preview_input_box_check, input_color, Qt.SolidLine)
 
     def choose_overlay_color(key, current, title):

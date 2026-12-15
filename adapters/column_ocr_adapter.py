@@ -60,6 +60,10 @@ from engine.column_sentence_reflow import (
 )
 from core.ocr_segment_cache import OcrSegmentCache
 from core.model_native_column_input import NATIVE_PROFILES, native_column_canvas
+from core.edge_ink_repair import restore_terminal_ink
+from core.column_head_guard import restore_column_head
+from core.column_ink_envelope import neighbor_fence, restore_outer_ink
+from core.remote_tail_guard import isolated_tail_evidence, supplemental_tail_evidence
 from core.ocr_engine_profiles import (
     get_ocr_engine_profile, get_ocr_transport_profile, transport_profile_id,
 )
@@ -80,12 +84,11 @@ SUPPORTED_RECOGNIZERS = {
 # Compatibility exports retained for older tests/plugins.  They are derived
 # from the profile registry instead of being the production source of truth.
 _COMPACT_VIEWPORT_ENGINES = frozenset({
-    key for key in ("hayai_ocr", "manga_48px")
+    key for key in SUPPORTED_RECOGNIZERS
     if get_ocr_engine_profile(key).viewport_mode in {"compact", "line", "short_block"}
 })
 _CONTEXT_VIEWPORT_ENGINES = frozenset({
-    key for key in ("apple_vision", "macocr", "mac_ocr", "macos_ocr", "windows_snipping_ocr", "ndlocr_lite",
-                    "paddle_ocr", "gemini_ocr")
+    key for key in SUPPORTED_RECOGNIZERS
     if get_ocr_engine_profile(key).viewport_mode == "context"
 })
 
@@ -93,9 +96,10 @@ def _recognizer_viewport_mode(recognition_engine: str) -> str:
     mode = get_ocr_engine_profile(recognition_engine).viewport_mode
     return "compact" if mode in {"compact", "line", "short_block"} else "context"
 
-COLUMN_DETECTOR_VERSION = "component-geometry-v32-isolated-baseline-recovery"
-CANONICAL_COLUMN_TRANSPORT_VERSION = "shared-geometry-model-transport-v3-guarded-ink-span"
-CANONICAL_SENTENCE_TRANSPORT_VERSION = "canonical-multicolumn-sentence-v53-role2"
+COLUMN_DETECTOR_VERSION = "component-geometry-v36-local-slot"
+LEGACY_COLUMN_TRANSPORT_VERSION = "shared-geometry-model-transport-v5-isolated-scan-tail"
+CANONICAL_COLUMN_TRANSPORT_VERSION = "shared-geometry-model-transport-v9-local-slot"
+CANONICAL_SENTENCE_TRANSPORT_VERSION = "canonical-multicolumn-sentence-v53-role2+local-slot-v2"
 LEGACY_PROJECTION_DETECTOR_VERSION = "review-only-projection-v5-periodic-grid"
 
 _SHARED_PREPARE_LOCK_GUARD = threading.Lock()
@@ -182,6 +186,28 @@ def _normalise_column_isolation_mode(value: object) -> str:
     return "mask"
 
 
+def _uses_supplemental_review(transport_profile: str) -> bool:
+    profile = get_ocr_transport_profile(transport_profile)
+    return profile is not None and profile.engine_id == "manga_48px"
+
+
+def _uses_ink_envelope(transport_profile: str) -> bool:
+    return transport_profile in NATIVE_PROFILES or transport_profile in {
+        "hayai-tight-native-v2", "48px-line-native-v2",
+    }
+
+
+def _column_transport_version(transport_profile: str) -> str:
+    # Distinguish the affected input contracts without changing shared
+    # geometry or unrelated engines. Old saved OCR remains a historical result.
+    profile = get_ocr_transport_profile(transport_profile)
+    if profile is not None and profile.engine_id == "ndlocr_lite":
+        return LEGACY_COLUMN_TRANSPORT_VERSION + "+column-ownership-v1"
+    version = (CANONICAL_COLUMN_TRANSPORT_VERSION if _uses_ink_envelope(transport_profile)
+               else LEGACY_COLUMN_TRANSPORT_VERSION)
+    return version + "+review-tail-v1" if _uses_supplemental_review(transport_profile) else version
+
+
 def _column_input_contract_descriptor(
     *,
     recognition_engine: str,
@@ -205,7 +231,7 @@ def _column_input_contract_descriptor(
 ) -> tuple[dict[str, object], str]:
     payload: dict[str, object] = {
         "cache_schema": "column-input-contract-v8-canonical-single-column",
-        "canonical_transport_version": CANONICAL_COLUMN_TRANSPORT_VERSION,
+        "canonical_transport_version": _column_transport_version(transport_profile_id(recognition_engine)),
         "transport_profile": transport_profile_id(recognition_engine),
         # Geometry remains recognizer-independent, but the final model input is
         # deliberately namespaced by transport_profile above.  Two models share
@@ -430,6 +456,11 @@ class DetectedColumn:
     # OCR text/voting; findtextCenterNet consumes them later for smart ROI.
     ruby_candidate_boxes: tuple[tuple[int, int, int, int], ...] = ()
     ruby_candidate_confidence: float = 0.0
+    # Geometry provenance only; never an extra recognition vote.
+    short_recovery: str = ""
+    previous_bounds: tuple[int, ...] = ()
+    previous_guards: tuple[tuple[int, int, int, int], ...] = ()
+    glyph_witnesses: tuple[tuple[int, int, int, int], ...] = ()
 
     @property
     def width(self) -> int:
@@ -2297,6 +2328,81 @@ def _component_grid_phase(clusters: Sequence[dict], pitch: float) -> tuple[float
     return best_phase, best_count
 
 
+def _restore_drifted_right_edge(
+    strong: list[dict], rejected: list[dict], *, pitch: float,
+    typical_width: float, typical_height: float, typical_area: float,
+) -> list[dict]:
+    """Restore a rejected outer body track only when a long-baseline fit proves it.
+
+    The initial pitch is inferred from adjacent gap quantiles. A small bias
+    accumulates over many slots and can discard a *long* line at the right
+    edge. Never tile blank margins or replace the global grid. Recheck only
+    original printed anchors and at most the adjacent partial recovery.
+    """
+    if not rejected or pitch <= 0:
+        return strong
+    anchors = [(c["grid_slot"], c["center"]) for c in strong
+               if "grid_slot" in c and not c.get("recovered_short")]
+    if not 6 <= len(anchors) <= 80 or len({s for s, _ in anchors}) != len(anchors):
+        return strong
+    right = max(strong, key=lambda c: c["grid_center"])
+    if not any(c["center"] > right["grid_center"] + .55 * pitch for c in rejected):
+        return strong
+    from statistics import median
+
+    slopes = [(x2 - x1) / (s2 - s1) for s1, x1 in anchors
+              for s2, x2 in anchors if s2 - s1 >= 4]
+    if len(slopes) < 3:
+        return strong
+    step = median(slopes)
+    if not .90 * pitch <= step <= 1.10 * pitch:
+        return strong
+    phase = median(x - s * step for s, x in anchors)
+    if sum(abs(x - (phase + s * step)) <= .15 * step for s, x in anchors) < .8 * len(anchors):
+        return strong
+    top = min(c["top"] for c in strong if not c.get("recovered_short"))
+    bottom = max(c["bottom"] for c in strong if not c.get("recovered_short"))
+
+    def supported(slot: int, *, terminal: bool) -> dict | None:
+        predicted = phase + slot * step
+        choices = [c for c in rejected if abs(c["center"] - predicted) <= .18 * step]
+        if len(choices) != 1:
+            return None
+        c = choices[0]
+        if c["top"] < top - 2 * typical_height or c["bottom"] > bottom + 2 * typical_height:
+            return None
+        if terminal and c["span"] < .45 * (bottom - top):
+            return None
+        # Count distinct full-scale rows, not fragments or dots in a gutter.
+        rows = []
+        for b in sorted(c["components"], key=lambda item: item.center_y):
+            if (b.width >= .5 * typical_width and b.height >= .70 * typical_height
+                    and b.area >= .35 * typical_area
+                    and abs(b.center_x - predicted) <= .30 * step
+                    and (not rows or b.center_y - rows[-1] >= .70 * typical_height)):
+                rows.append(b.center_y)
+        if len(rows) < (8 if terminal else 3):
+            return None
+        return dict(c, grid_slot=slot, grid_center=predicted, restored_edge=True)
+
+    edge = supported(right["grid_slot"] + 1, terminal=True)
+    if edge is None:
+        return strong
+    result = list(strong)
+    if right.get("recovered_short"):
+        adjacent = supported(right["grid_slot"], terminal=False)
+        if adjacent is None or adjacent["weight"] <= right["weight"]:
+            return strong
+        # Keep the observed punctuation that caused partial recovery; the
+        # original body anchors supply the missing strokes of this same slot.
+        adjacent.update(recovered_short=True, components=list(dict.fromkeys(
+            adjacent["components"] + right["components"]
+        )))
+        _refresh_component_cluster_stats(adjacent)
+        result[result.index(right)] = adjacent
+    return result + [edge]
+
+
 def _cluster_component_columns(
     components: list[_InkComponent],
     *,
@@ -2424,6 +2530,7 @@ def _cluster_component_columns(
         and aligned_count >= max(3, round(len(strong) * 0.60))
     )
 
+    rejected: list[dict] = []
     if grid_reliable:
         alignment_tolerance = max(2.0, pitch * 0.22)
         aligned: list[dict] = []
@@ -2440,6 +2547,7 @@ def _cluster_component_columns(
         # imposing a false regular grid on decorative or intentionally irregular
         # layouts, while removing half-pitch ruby/bridge clusters on body pages.
         if len(aligned) >= max(3, round(len(strong) * 0.55)):
+            rejected = [c for c in strong if "grid_slot" not in c]
             strong = aligned
 
     # Recover one/two-character physical columns by component evidence at missing
@@ -2533,6 +2641,10 @@ def _cluster_component_columns(
             recovered.append(cluster)
             occupied.add(slot)
         strong.extend(recovered)
+        strong = _restore_drifted_right_edge(
+            strong, rejected, pitch=pitch, typical_width=typical_width,
+            typical_height=typical_height, typical_area=typical_area,
+        )
 
     # Final local ruby guard for irregular pages that did not produce a reliable
     # grid.  A small weak cluster immediately beside a much stronger body column
@@ -3607,6 +3719,7 @@ def _detect_vertical_columns_components(
                     mask=mask,
                     force_full_envelope=bool(
                         cluster.get("recovered_short")
+                        or cluster.get("restored_edge")
                         or cluster.get("assumed_single_column")
                         or cluster.get("detached_title_candidate")
                     ),
@@ -4111,7 +4224,7 @@ def _recover_isolated_horizontal_glyph_pair(gray, columns):
     scale = float(np.median(normal))
     out = list(columns)
     for i, c in enumerate(columns):
-        if (c.estimated_chars != 1 or c.full_height_slot or len(c.content_spans) != 1
+        if (c.estimated_chars != 1 or len(c.content_spans) != 1
                 or c.width > .70 * scale or c.hard_right-c.hard_left < 2.5*scale
                 or c.ruby_guard_boxes or c.ruby_candidate_boxes or c.excluded_boxes
                 or c.supplemental_boxes):
@@ -4150,11 +4263,50 @@ def _recover_isolated_horizontal_glyph_pair(gray, columns):
             candidates.append((left,top,right,bottom,area))
         if len(candidates)!=1:continue
         x0,t0,x1,b0,area=candidates[0]
-        out[i]=replace(c,left=min(c.left,x0),right=max(c.right,x1),
+        left, right = min(c.left,x0), max(c.right,x1)
+        if c.full_height_slot:
+            # A fixed ROI is a vertical inclusion boundary, not evidence of
+            # a long text line. Require a single isolated baseline throughout
+            # the proposed transport, including the canonical lateral fringe.
+            margin = max(4, round(.22*(right-left)))
+            xl, xr = max(c.hard_left,left-margin), min(c.hard_right,right+margin)
+            if (t < c.top or b > c.bottom or left <= c.hard_left or right >= c.hard_right
+                    or ink[c.top:t,xl:xr].any() or ink[b:c.bottom,xl:xr].any()
+                    or ink[t:b,xl:left].any() or ink[t:b,right:xr].any()
+                    or any(j != i and q.left < xr and q.right > xl for j,q in enumerate(columns))):
+                continue
+        out[i]=replace(c,left=left,right=right,
                        top=min(c.top,t0),bottom=max(c.bottom,b0),
                        content_spans=((min(y0,t0),max(y1,b0)),),
-                       estimated_chars=2,ink_score=c.ink_score+area)
+                       estimated_chars=2,ink_score=c.ink_score+area,
+                       short_recovery="isolated_baseline_pair",
+                       previous_bounds=(c.left,c.top,c.right,c.bottom))
     return out
+
+
+def _witnessed_vertical_48px(column):
+    # A solitary glyph can be a horizontal label. Two separately witnessed
+    # bands are required to establish a genuinely vertical short line.
+    return (column.short_recovery == "same_page_glyph" and column.estimated_chars == 2
+            and len(column.glyph_witnesses) == 4 and not column.ruby_guard_boxes)
+
+
+def _segment_operation(label, item_meta):
+    if (item_meta or {}).get("layout") == "witnessed_vertical_pair":
+        return str(label) + ":witnessed-vertical-v1"
+    return str(label)
+
+
+def _finalize_short_geometry(gray, columns):
+    columns = _recover_isolated_horizontal_glyph_pair(gray, columns)
+    try:
+        from core.short_slot_recovery import recover_short_cells
+        def applied_masks(q):
+            return _column_exclusion_boxes(q) + _column_expansion_ruby_boxes(q)
+        return recover_short_cells(gray, columns, applied_masks=applied_masks)
+    except ImportError:
+        # OpenCV is optional for geometry-only installations.
+        return columns
 
 
 def detect_vertical_columns(
@@ -4226,13 +4378,67 @@ def detect_vertical_columns(
                         hard_left=x,hard_right=r,ink_score=float((gray[y:b,x:r]<128).sum()),
                         content_spans=((y,b),),estimated_chars=max(1,round((b-y)/max(1,(r-x)*1.06))),
                         full_height_slot=True))
-                return _recover_isolated_horizontal_glyph_pair(gray, sorted(kept,key=lambda c:(-(c.left+c.right),c.top)))
-            columns = _recover_isolated_horizontal_glyph_pair(gray, columns)
+                return _finalize_short_geometry(gray, sorted(kept,key=lambda c:(-(c.left+c.right),c.top)))
+            if not fixed_region_rect and reason == "insufficient_tracks":
+                from core.native_banded_track_recovery import propose
+                tracks = propose(gray, len(columns) if failure is None else 0, max_columns)
+                if tracks:
+                    recovered = _accept_banded_tracks(gray, columns, tracks)
+                    if recovered:
+                        return recovered
+            columns = _finalize_short_geometry(gray, columns)
         except (ImportError, ValueError, OSError):
             # Optional rescue must not change established baseline on failure.
             pass
     if failure is not None:raise failure
     return columns
+
+def _accept_banded_tracks(gray, columns, tracks):
+    """Prefer an already trustworthy original crop; reassign only failed tracks."""
+    import numpy as np
+    def overlap(a, b):
+        return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+    # Sparse restoration cannot override an existing candidate guard. Skewed
+    # columns have stale axis guards; manually/high-confidence marked Ruby
+    # still vetoes a conflicting reassignment.
+    sparse = len(columns) >= 24 or not columns
+    guard = [b for c in columns for b in
+             ((*c.ruby_guard_boxes, *c.ruby_candidate_boxes, *c.excluded_boxes)
+              if sparse else c.ruby_candidate_boxes if c.ruby_candidate_confidence >= .7 else ())]
+    if any(overlap(box, tile) for t in tracks for tile in t.tiles for box in guard):
+        return []
+    # Compare visible source ink, never reference text. Do not reconstruct
+    # dozens of tiny crops when the existing geometry is already unreliable.
+    image = Image.fromarray(gray)
+    prior = []
+    if not sparse:
+        for column in columns:
+            with _masked_column_image(image, column, background=(255,255,255),preserve_body_pixels=False) as mask:
+                seen = np.asarray(mask.convert("L")) < 128
+            prior.append((column, seen, int(seen.sum())))
+    result = []
+    reused = set()
+    for t in tracks:
+        x,y,r,b = t.box
+        matching=[]
+        for idx,(c,seen,amount) in enumerate(prior):
+            if not amount or idx in reused or not overlap((x,y,r,b),(c.left,c.top,c.right,c.bottom)):
+                continue
+            cov=sum(int(seen[v:bb,u:rr].sum()) for u,v,rr,bb in t.tiles)
+            if cov >= .985*t.ink and cov >= .985*amount:
+                matching.append((cov,idx,c))
+        if matching:
+            _, idx, c = max(matching, key=lambda it: (it[0], -it[1]))
+            reused.add(idx)
+            result.append(c)
+        else:
+            result.append(DetectedColumn(x,y,r,b,x,r,float(t.ink),
+                content_spans=((y,b),),estimated_chars=t.rows,full_height_slot=True,
+                supplemental_boxes=t.tiles,short_recovery="native_banded_track_v1"))
+    image.close()
+    if prior and len(reused)==len(tracks):
+        return []
+    return result
 
 _OCR_PLACEHOLDER_CHARS = frozenset("□■◻◼�")
 
@@ -4712,6 +4918,10 @@ def _column_source_boxes(column: DetectedColumn) -> list[tuple[int, int, int, in
     columns can never enter.  Ruby boxes are blanked afterwards by
     ``_paste_column_source``.
     """
+    if column.short_recovery == "native_banded_track_v1" and column.supplemental_boxes:
+        # Native-row ownership is already disjoint. The envelope is for UI
+        # only; exposing it as an axis-aligned tile would mix leaning columns.
+        return list(column.supplemental_boxes)
     body_left = int(column.left)
     body_right = int(column.right)
     body_top = int(column.top)
@@ -4835,6 +5045,7 @@ def _paste_source_boxes(
     *,
     offset_x: int = 0,
     offset_y: int = 0,
+    exclude_boxes: Sequence[tuple[int, int, int, int]] = (),
 ) -> None:
     for raw_left, raw_top, raw_right, raw_bottom in boxes:
         left = max(0, min(source.width - 1, int(raw_left)))
@@ -4842,9 +5053,23 @@ def _paste_source_boxes(
         top = max(0, min(source.height - 1, int(raw_top)))
         bottom = max(top + 1, min(source.height, int(raw_bottom)))
         region = source.crop((left, top, right, bottom)).convert("RGB")
+        mask = None
         try:
-            destination.paste(region, (left - offset_x, top - offset_y))
+            # Suppress this tile's contribution only. Painting paper over a
+            # shared page can erase another column, even inside an overlapping
+            # cap or supplemental tile. Every writer samples the same source.
+            for x0, y0, x1, y1 in exclude_boxes:
+                x0, y0 = max(left, x0), max(top, y0)
+                x1, y1 = min(right, x1), min(bottom, y1)
+                if x0 >= x1 or y0 >= y1:
+                    continue
+                if mask is None:
+                    mask = Image.new("1", region.size, 1)
+                mask.paste(0, (x0 - left, y0 - top, x1 - left, y1 - top))
+            destination.paste(region, (left - offset_x, top - offset_y), mask)
         finally:
+            if mask is not None:
+                mask.close()
             region.close()
 
 
@@ -4997,34 +5222,25 @@ def _paste_column_source(
     background: tuple[int, int, int] | None = None,
     erase_exclusions: bool = True,
 ) -> None:
-    """Paste one detected column into ``destination``.
+    """Composite one column onto a canvas already initialized to paper.
 
-    ``erase_exclusions=True`` is the standard Ruby-free body transport: the
-    detector-approved body/source boxes are copied first and side-Ruby boxes are
-    then painted back to paper white.  ``False`` is retained for explicit
-    lossless/debug paths that intentionally preserve every source component.
+    Exclusions are transparent for this column only. Valid neighbouring ink
+    survives in either paint order. The lossless/debug path keeps every pixel.
+    The background argument is retained for existing callers.
     """
+    exclusion_boxes = []
+    if erase_exclusions:
+        exclusion_boxes = _column_exclusion_boxes(column)
+        exclusion_boxes.extend(_column_expansion_ruby_boxes(column))
     _paste_source_boxes(
         destination,
         source,
         _column_source_boxes(column),
         offset_x=offset_x,
         offset_y=offset_y,
+        exclude_boxes=exclusion_boxes,
     )
-    if erase_exclusions:
-        exclusion_boxes = _column_exclusion_boxes(column)
-        # Four-side native source expansion may expose the first few pixels of a
-        # side Ruby run that was deliberately outside the tight body rectangle.
-        # Blank those candidate pixels only in the expansion fringe; never erase
-        # candidate pixels inside the trusted body x-band.
-        exclusion_boxes.extend(_column_expansion_ruby_boxes(column))
-        _blank_destination_boxes(
-            destination,
-            exclusion_boxes,
-            offset_x=offset_x,
-            offset_y=offset_y,
-            background=background or _paper_background(source),
-        )
+
 
 def _masked_column_image(
     image: Image.Image,
@@ -5043,6 +5259,8 @@ def _masked_column_image(
     complete hard slot for explicit compatibility/debug calls.  Neither path
     resizes, sharpens, or re-rasterizes the printed glyphs.
     """
+    if column.short_recovery == "native_banded_track_v1":
+        preserve_body_pixels = False
     paper = background or _paper_background(image)
     canvas = Image.new("RGB", image.size, paper)
     if preserve_body_pixels:
@@ -5116,6 +5334,7 @@ def _column_visibility_viewport(
     background: tuple[int, int, int] | None = None,
     preserve_body_pixels: bool = True,
     transport_profile: str = "",
+    neighbor_bounds: tuple[int, int] | None = None,
 ) -> Image.Image:
     """Return the canonical single-column OCR transport.
 
@@ -5131,6 +5350,10 @@ def _column_visibility_viewport(
     if transport_profile in NATIVE_PROFILES and not preserve_body_pixels:
         with _masked_column_image(image, column, retry=False, background=(255,255,255),
                                   preserve_body_pixels=False) as isolated:
+            if column.short_recovery != "native_banded_track_v1":
+                restore_terminal_ink(image, isolated, column)
+                restore_outer_ink(image, isolated, column, neighbor_bounds=neighbor_bounds)
+                restore_column_head(image, isolated, column, neighbor_bounds=neighbor_bounds)
             return native_column_canvas(isolated, transport_profile)
     paper = background or _paper_background(image)
     layer = _masked_column_image(
@@ -5160,6 +5383,21 @@ def _column_visibility_viewport(
         right = min(layer.width, body_right + pad_x)
         top = max(0, body_top - pad_y)
         bottom = min(layer.height, body_bottom + pad_y)
+        if not preserve_body_pixels and column.short_recovery != "native_banded_track_v1":
+            # Legacy 48px may have a smaller outer viewport than the arc.
+            healed = restore_terminal_ink(image, layer, column)
+            if healed:
+                left, top = min(left, healed[0]), min(top, healed[1])
+                right, bottom = max(right, healed[2]), max(bottom, healed[3])
+            if _uses_ink_envelope(transport_profile):
+                restored = restore_outer_ink(image, layer, column, neighbor_bounds=neighbor_bounds)
+                if restored:
+                    left, top = min(left, restored[0]), min(top, restored[1])
+                    right, bottom = max(right, restored[2]), max(bottom, restored[3])
+                head = restore_column_head(image, layer, column, neighbor_bounds=neighbor_bounds,
+                                           viewport=(left, top, right))
+                if head is not None:
+                    top = min(top, head)
         viewport = layer.crop((left, top, right, bottom)).convert("RGB")
     finally:
         layer.close()
@@ -6915,7 +7153,10 @@ def _should_assume_single_column_source(
     return not bool(independent_body_strips(image))
 
 
-def _tight_body_slot_for_transport(image: Image.Image, column: DetectedColumn) -> DetectedColumn:
+def _tight_body_slot_for_transport(
+    image: Image.Image, column: DetectedColumn, *, audit: dict | None = None,
+    supplemental_review: bool = False,
+) -> DetectedColumn:
     """Separate an immutable body slot from the model's ink viewport.
 
     A fixed user rectangle is an inclusion boundary, not a request to send the
@@ -6923,11 +7164,25 @@ def _tight_body_slot_for_transport(image: Image.Image, column: DetectedColumn) -
     when the original detector spans and independent contrast evidence agree.
     Full-height opt-in and pixel-preserving modes bypass this helper.
     """
-    if not column.full_height_slot or not column.content_spans or column.supplemental_boxes:
+    if not column.full_height_slot or not column.content_spans:
         return column
     import cv2
     import numpy as np
     pad = max(8, round(column.width*.65))
+    if column.supplemental_boxes:
+        evidence = supplemental_tail_evidence(image, column) if supplemental_review else None
+        if evidence is None:
+            return column
+    else:
+        evidence = isolated_tail_evidence(image, column)
+    if evidence is not None:
+        start, end = evidence["viewport_span"]
+        if audit is not None:
+            audit.update(evidence)
+        # Detector geometry is immutable. Only the model layer sees this
+        # narrower window; expose the true endpoint to the terminal guard.
+        return replace(column, top=max(column.top, start-pad), bottom=min(column.bottom, end+pad),
+                       content_spans=((start, end),), supplemental_boxes=(), full_height_slot=False)
     top = max(column.top, min(a for a,_ in column.content_spans)-pad)
     bottom = min(column.bottom, max(b for _,b in column.content_spans)+pad)
     if bottom<=top or bottom-top > .90*(column.bottom-column.top):
@@ -7004,8 +7259,12 @@ def _prepare_page_crops(
             for column_index, column in enumerate(columns, start=1):
                 # The immutable geometry list is never modified. Only the
                 # model viewport may be tightened inside a user-selected ROI.
+                transport_audit = {}
                 if fixed_region_rect and not full_height_context and not preserve_body_pixels:
-                    column = _tight_body_slot_for_transport(image,column)
+                    column = _tight_body_slot_for_transport(
+                        image, column, audit=transport_audit,
+                        supplemental_review=_uses_supplemental_review(transport_profile),
+                    )
                 # One authoritative visibility layer feeds every OCR model.
                 # Standard production mode (preserve_body_pixels=False) pastes
                 # only detector-approved body boxes and blanks Ruby exclusions.
@@ -7037,6 +7296,7 @@ def _prepare_page_crops(
                         background=background,
                         preserve_body_pixels=preserve_body_pixels,
                         transport_profile=transport_profile,
+                        neighbor_bounds=neighbor_fence(columns, column),
                     )
                 elif compact_transport or smart_crop:
                     crop = _column_visibility_viewport(
@@ -7046,12 +7306,14 @@ def _prepare_page_crops(
                         background=background,
                         preserve_body_pixels=preserve_body_pixels,
                         transport_profile=transport_profile,
+                        neighbor_bounds=neighbor_fence(columns, column),
                     )
                 else:
                     crop = _column_visibility_viewport(
                         image, column, mode="compact", background=background,
                         preserve_body_pixels=preserve_body_pixels,
                         transport_profile=transport_profile,
+                        neighbor_bounds=neighbor_fence(columns, column),
                     )
 
                 # Ruby has already been removed geometrically from the
@@ -7087,7 +7349,13 @@ def _prepare_page_crops(
                     crop.close()
                     crop = framed
                 crop_path = temp / f"p{page_index:05d}_c{column_index:03d}.png"
-                crop.save(crop_path, format="PNG", compress_level=1)
+                if transport_audit:
+                    from PIL.PngImagePlugin import PngInfo
+                    info = PngInfo()
+                    info.add_text("ocr_viewport_evidence", json.dumps(transport_audit, sort_keys=True))
+                    crop.save(crop_path, format="PNG", compress_level=1, pnginfo=info)
+                else:
+                    crop.save(crop_path, format="PNG", compress_level=1)
                 crop.close()
                 generated.append((str(crop_path), column_index - 1))
             return page_path, columns, generated, None
@@ -7095,6 +7363,17 @@ def _prepare_page_crops(
             image.close()
     except Exception as exc:
         return page_path, [], [], str(exc)
+
+
+def _short_recovery_audit(column: DetectedColumn) -> dict:
+    if not column.short_recovery:
+        return {}
+    return {
+        "method": column.short_recovery,
+        "previous_bounds": list(column.previous_bounds),
+        "previous_guards": [list(b) for b in column.previous_guards],
+        "glyph_witnesses": [list(b) for b in column.glyph_witnesses],
+    }
 
 
 def _column_to_json(column: DetectedColumn) -> dict:
@@ -7110,11 +7389,17 @@ def _column_to_json(column: DetectedColumn) -> dict:
         "ruby_guard_boxes": [list(box) for box in column.ruby_guard_boxes],
         "ruby_candidate_boxes": [list(box) for box in column.ruby_candidate_boxes],
         "ruby_candidate_confidence": float(column.ruby_candidate_confidence),
+        **({"short_recovery": _short_recovery_audit(column)} if column.short_recovery else {}),
     }
 
 
 def _column_from_json(data: dict) -> DetectedColumn:
+    audit = data.get("short_recovery") or {}
     return DetectedColumn(
+        short_recovery=str(audit.get("method", "")),
+        previous_bounds=tuple(map(int, audit.get("previous_bounds", ()))),
+        previous_guards=tuple(tuple(map(int, b)) for b in audit.get("previous_guards", ())),
+        glyph_witnesses=tuple(tuple(map(int, b)) for b in audit.get("glyph_witnesses", ())),
         left=int(data["left"]), top=int(data["top"]),
         right=int(data["right"]), bottom=int(data["bottom"]),
         hard_left=int(data["hard_left"]), hard_right=int(data["hard_right"]),
@@ -7435,6 +7720,7 @@ def _prepare_page_crops_cached_unlocked(
                 "full_height_context": bool(full_height_context),
                 "isolation_mode": _normalise_column_isolation_mode(isolation_mode),
                 "transport_profile": str(transport_profile or ""),
+                "canonical_transport_version": _column_transport_version(transport_profile),
                 "assume_single_column": assume_single_column,
             }
             if all(payload.get(key) == value for key, value in expected.items()):
@@ -7522,6 +7808,7 @@ def _prepare_page_crops_cached_unlocked(
         "full_height_context": bool(full_height_context),
         "isolation_mode": _normalise_column_isolation_mode(isolation_mode),
         "transport_profile": str(transport_profile or ""),
+        "canonical_transport_version": _column_transport_version(transport_profile),
         "assume_single_column": assume_single_column,
         "columns": [_column_to_json(column) for column in columns],
         # Run-local Ruby geometry telemetry is produced as a free by-product of
@@ -8226,9 +8513,19 @@ def _iter_column_pages(
                 # costs zero extra file reads; sentence/retry images are hashed
                 # once here and the digest is reused for cache writes below.
                 digest_by_path = {path: _file_sha256(path) for path in ordered_paths}
-                cached, misses = segment_cache.load_many(
-                    ordered_paths, str(label), image_sha256_by_path=digest_by_path
-                )
+                # Equal PNG bytes do not imply the same recognition input:
+                # short verified pairs bypass the ordinary secondary trim.
+                by_operation = {}
+                for path in ordered_paths:
+                    op = _segment_operation(label, (input_metadata or {}).get(path))
+                    by_operation.setdefault(op, []).append(path)
+                cached = {}
+                for op, subset in by_operation.items():
+                    hits, _ = segment_cache.load_many(
+                        subset, op, image_sha256_by_path=digest_by_path
+                    )
+                    cached.update(hits)
+                misses = [path for path in ordered_paths if path not in cached]
                 hit_count = len(cached)
                 miss_count = len(misses)
                 recognition_metrics["cache_hits"] += hit_count
@@ -8293,7 +8590,7 @@ def _iter_column_pages(
                     # clean success. Re-OCR must retain its evidence metadata.
                     if "□" not in str(result[0] or "") and "�" not in str(result[0] or ""):
                         segment_cache.save(
-                            path, str(label), result,
+                            path, _segment_operation(label, (input_metadata or {}).get(path)), result,
                             image_sha256=digest_by_path.get(path),
                         )
             elif callable(progress_callback):
@@ -8604,10 +8901,17 @@ def _iter_column_pages(
                         else "识字模型已就绪 · 开始逐列识别"
                     ),
                 )
+                primary_metadata = {}
+                if recognition_engine == "manga_48px":
+                    for p in primary_paths:
+                        page_path, column_index = crop_to_target[p]
+                        if _witnessed_vertical_48px(page_columns[page_path][column_index]):
+                            primary_metadata[str(p)] = {"layout": "witnessed_vertical_pair"}
                 primary = recognize_batch(
                     session,
                     primary_paths,
                     "primary",
+                    input_metadata=primary_metadata,
                     progress_callback=make_batch_progress(
                         primary_start,
                         primary_scan_end,
@@ -9891,9 +10195,9 @@ def _iter_column_pages(
                     "column_ruby_strength": ruby_strength,
                     "column_preserve_body_pixels": bool(preserve_body_pixels),
                     "column_ocr_input_contract": (
-                        "lossless_hard_slot_v1" if preserve_body_pixels else CANONICAL_COLUMN_TRANSPORT_VERSION
+                        "lossless_hard_slot_v1" if preserve_body_pixels else _column_transport_version(transport_profile_id(recognition_engine))
                     ),
-                    "column_ocr_transport_version": CANONICAL_COLUMN_TRANSPORT_VERSION,
+                    "column_ocr_transport_version": _column_transport_version(transport_profile_id(recognition_engine)),
                     "column_ocr_input_profile": input_profile,
                     "column_isolation_mode": isolation_mode,
                     "column_ocr_input_profile_sha256": input_profile_fingerprint,
@@ -9947,7 +10251,8 @@ def _iter_column_pages(
                 selected_method = str(selected_meta.get("selected_method", "") or "")
                 if bool(selected_meta.get("rescue_used", False)):
                     rescue_count += 1
-                column_attempts = list(attempt_map.get(target_key, ["primary"]))
+                not_run = is_unresolved and not is_selected_target(target_key)
+                column_attempts = [] if not_run else list(attempt_map.get(target_key, ["primary"]))
                 if full_height_context:
                     transport = "visibility_context_full_height_single_column"
                 elif "page_primary" in column_attempts:
@@ -9957,7 +10262,7 @@ def _iter_column_pages(
                         else "ndlocr_full_page_routed"
                     )
                 else:
-                    transport = CANONICAL_COLUMN_TRANSPORT_VERSION
+                    transport = _column_transport_version(transport_profile_id(recognition_engine))
 
                 # Distinguish the canonical prepared column crop from the image
                 # that actually produced the selected OCR evidence.  This avoids
@@ -10025,6 +10330,7 @@ def _iter_column_pages(
                     "column_supplemental_boxes": [list(box) for box in column.supplemental_boxes],
                     "column_excluded_boxes": [list(box) for box in column.excluded_boxes],
                     "column_ruby_guard_boxes": [list(box) for box in column.ruby_guard_boxes],
+                    **({"column_short_recovery": _short_recovery_audit(column)} if column.short_recovery else {}),
                     "column_full_height_slot": bool(column.full_height_slot),
                     "black_ink_estimated_chars": int(column.estimated_chars or 0),
                     "black_ink_content_spans": [list(span) for span in column.content_spans],
@@ -10047,9 +10353,9 @@ def _iter_column_pages(
                     "column_ruby_strength": ruby_strength,
                     "column_preserve_body_pixels": bool(preserve_body_pixels),
                     "column_ocr_input_contract": (
-                        "lossless_hard_slot_v1" if preserve_body_pixels else CANONICAL_COLUMN_TRANSPORT_VERSION
+                        "lossless_hard_slot_v1" if preserve_body_pixels else _column_transport_version(transport_profile_id(recognition_engine))
                     ),
-                    "column_ocr_transport_version": CANONICAL_COLUMN_TRANSPORT_VERSION,
+                    "column_ocr_transport_version": _column_transport_version(transport_profile_id(recognition_engine)),
                     "column_ocr_input_profile": input_profile,
                     "column_isolation_mode": isolation_mode,
                     "column_ocr_input_profile_sha256": input_profile_fingerprint,
@@ -10094,6 +10400,7 @@ def _iter_column_pages(
                         "preserve_empty_ocr_column": True,
                         "column_manual_placeholder": True,
                         "column_ocr_failure_reason": (
+                            "not_selected_for_sparse_review" if not_run else
                             "ndlocr_page_only_unreturned_column"
                             if recognition_engine == "ndlocr_lite"
                             and ndlocr_page_mode == "page"

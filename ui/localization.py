@@ -3661,6 +3661,8 @@ _EXACT_JA.update({
 # v25 OCR preview geometry: detector box vs actual native-pixel OCR input box.
 _EXACT_EN.update({
     "红色实线＝检测框  ·  绿色实线＝OCR输入原像素框": "Red solid = detector box  ·  Green solid = OCR native-pixel input box",
+    "画框": "Require frame",
+    "默认勾选，分列前须先框选正文。取消勾选后，日文竖排的 Hayai / 48px 可在未画框时逐页自动分列。已有手动画框始终优先。插图请在页面管理中标记。": "Checked by default: select the body before splitting. Uncheck to detect columns on unframed vertical Japanese pages with Hayai / 48px. A manual selection always takes priority. Mark illustrations in Page Manager.",
     "检测框": "Detector box",
     "输入框": "Input box",
     "检测框表示 component detector 最终边界；OCR输入原像素框表示真正从原图保留的范围。输入框外仍可能存在纯白安全槽上下文，但不会重新放出相邻列或 Ruby。": "The detector box is the final component-detector boundary. The OCR native-pixel input box is the area actually preserved from the source image. Pure-white safe-slot context may exist outside it, but neighboring columns and Ruby are never revealed again.",
@@ -3689,6 +3691,8 @@ _EXACT_EN.update({
 })
 _EXACT_JA.update({
     "红色实线＝检测框  ·  绿色实线＝OCR输入原像素框": "赤実線＝検出枠  ·  緑実線＝OCR元画素入力枠",
+    "画框": "枠指定",
+    "默认勾选，分列前须先框选正文。取消勾选后，日文竖排的 Hayai / 48px 可在未画框时逐页自动分列。已有手动画框始终优先。插图请在页面管理中标记。": "初期設定はオンです。先に本文を囲んでください。オフにすると日本語縦書きの Hayai / 48px で枠がない場合のみ各ページの列を自動検出します。手動の枠は常に優先されます。挿絵はページ管理で指定してください。",
     "检测框": "検出枠",
     "输入框": "入力枠",
     "检测框表示 component detector 最终边界；OCR输入原像素框表示真正从原图保留的范围。输入框外仍可能存在纯白安全槽上下文，但不会重新放出相邻列或 Ruby。": "検出枠はcomponent detectorの最終境界です。OCR元画素入力枠は元画像から実際に保持される範囲を示します。入力枠の外側に純白の安全スロット文脈が残る場合がありますが、隣接列やRubyが再表示されることはありません。",
@@ -5267,4 +5271,29 @@ _EXACT_JA.update({
         "複数モデルの統合を維持します。1クロップ約24文字が標準です。"
         "v2.7はTransformers 5と256パッチを使用し、旧設定は自動的にv2.7へ移行します。"
     ),
+})
+
+# Desktop workspace refresh additions; avoid translating document paths/model IDs.
+_EXACT_EN.update({
+    "Hayai v2.7 ONNX INT8 当前固定使用 CPUExecutionProvider。": "Hayai v2.7 ONNX INT8 runs on CPUExecutionProvider.",
+    "正在准备 ScreenAI 下载…": "Preparing the ScreenAI download…",
+    "原生活字": "Native Glyph",
+})
+_EXACT_JA.update({
+    "Hayai v2.7 ONNX INT8 当前固定使用 CPUExecutionProvider。": "Hayai v2.7 ONNX INT8はCPUExecutionProviderで実行します。",
+    "正在准备 ScreenAI 下载…": "ScreenAIのダウンロードを準備中…",
+    "原生活字": "ネイティブ字形",
+})
+
+# Compact English action labels fit the review command bars at the minimum window.
+_EXACT_EN.update({
+    "仅看待裁决": "Pending only",
+    "确认裁决": "Confirm",
+    "确认并下一分歧": "Confirm & next",
+    "放弃草稿": "Discard draft",
+    "应用整本": "Apply to book",
+    "AI 裁决": "AI review",
+    "导出 AI 裁决包": "Export AI pack",
+    "导入 AI 裁决包": "Import AI pack",
+    "融合结果+骨架 EPUB": "Merged EPUB",
 })

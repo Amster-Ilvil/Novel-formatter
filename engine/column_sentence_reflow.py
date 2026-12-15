@@ -655,6 +655,8 @@ def _review_region(block: Block) -> dict | None:
             "content_spans": list(metadata.get("black_ink_content_spans", []) or []),
             "estimated_chars": int(metadata.get("black_ink_estimated_chars", 0) or 0),
             "full_height_slot": bool(metadata.get("column_full_height_slot", False)),
+            **({"short_recovery": copy.deepcopy(metadata["column_short_recovery"])}
+               if metadata.get("column_short_recovery") else {}),
             "supplemental_boxes": list(metadata.get("column_supplemental_boxes", []) or []),
             "excluded_boxes": list(metadata.get("column_excluded_boxes", []) or []),
             "ruby_guard_boxes": list(metadata.get("column_ruby_guard_boxes", []) or []),

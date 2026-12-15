@@ -152,6 +152,15 @@ def validate_manga_48px_text(text: str, expected_chars: int, model_confidence: f
     return True, confidence, ""
 
 
+def _keep_witnessed_vertical_pair(source_path, metadata):
+    """Preserve the verified vertical context; never rotate other short labels."""
+    if metadata.get("layout") != "witnessed_vertical_pair" or metadata.get("physical_column_boxes"):
+        return False
+    from PIL import Image
+    with Image.open(source_path) as page:
+        return 1.20 * page.width < page.height <= 4 * page.width
+
+
 class Manga48pxSession(JsonWorkerSessionBase):
     """Persistent official 48px AR model shared across all column passes.
 
@@ -307,7 +316,13 @@ class Manga48pxSession(JsonWorkerSessionBase):
                     global_index = window_start + local_index
                     try:
                         item_meta = metadata.get(str(source_path), {})
-                        if str(item_meta.get("layout") or "") == "horizontal_reflow":
+                        if _keep_witnessed_vertical_pair(source_path, item_meta):
+                            # Tight recropping of a kana + small terminal mark
+                            # can create a square image. The native worker would
+                            # then read it horizontally and omit the mark.
+                            segments = [OcrCropSegment(str(source_path), 2, 0, 0)]
+                            column_count = 1
+                        elif str(item_meta.get("layout") or "") == "horizontal_reflow":
                             # The native 48px worker already consumes horizontal
                             # strips and only auto-rotates tall vertical crops.
                             # Real-book ablation shows a hard quality cliff above

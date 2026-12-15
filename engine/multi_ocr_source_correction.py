@@ -2880,6 +2880,10 @@ def _ai_visible_quick_tasks(
             entry["x"] = anchors
         if task.get("risk"):
             entry["r"] = task.get("risk")
+        # Carry explicit full-page escalation across the compact projection.
+        # Absence is not an approval; ordinary tasks keep their existing shape.
+        if task.get("requires_full_page_review") is True:
+            entry["requires_full_page_review"] = True
         if task.get("scan_pages"):
             entry["scan_pages"] = task["scan_pages"]
         visible.append(entry)

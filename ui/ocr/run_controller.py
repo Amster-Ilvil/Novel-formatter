@@ -236,10 +236,15 @@ def _run_ocr_impl(
             "🧱 模式隔离：整页横排按上→下、左→右重建；"
             "日文分列、Ruby、逐列组句与日语手写模块均未加载。"
         )
+    if getattr(preflight, "automatic_column_engine", ""):
+        self._log_view.appendPlainText(
+            "自动分列：未框选正文，将从原图逐页检测竖列。可在预览中手动框选以限制范围；"
+            "插图等非正文页请在页面管理中标记。"
+        )
     if hayai_column_required:
         self._log_view.appendPlainText(
-            "🧭 Hayai OCR 安全模式：整页输入已禁用；"
-            "复用固定正文区域与右→左物理列，紧裁后按较长 crop 批量识别，并启用输出长度/CJK 比例幻觉拦截。"
+            "🧭 Hayai OCR 安全模式：按右→左物理列识别，不把整张原图交给行识别器；"
+            "紧裁后按较长 crop 批量识别，并启用输出长度/CJK 比例幻觉拦截。"
         )
     if manga_48px_column_required:
         self._log_view.appendPlainText(

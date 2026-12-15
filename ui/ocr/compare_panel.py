@@ -833,11 +833,25 @@ def build_ocr_compare_panel(self):
     open_review.setVisible(False)
     self._proof_reference_layout.addLayout(reference_header)
     from ui.ocr.page_column_navigator import PageColumnNavigator
+    from ui.ocr.manual_chapter_dialog import (
+        open_headings, title as heading_title, toggle_text, toggle_headings, sync_controls,
+    )
+    self._column_heading_toggle = QCheckBox(toggle_text(), self._proof_reference_host)
+    self._column_heading_toggle.setObjectName("enableColumnHeadingBoxes")
+    self._column_heading_toggle.toggled.connect(lambda state: toggle_headings(self, state))
+    heading_row = QHBoxLayout()
+    heading_row.addWidget(self._column_heading_toggle)
+    self._column_heading_btn = QPushButton(heading_title(), self._proof_reference_host)
+    self._column_heading_btn.setObjectName("markColumnHeading")
+    self._column_heading_btn.clicked.connect(lambda _checked=False: open_headings(self))
+    heading_row.addWidget(self._column_heading_btn)
+    heading_row.addStretch(1)
+    self._proof_reference_layout.addLayout(heading_row)
     self._page_nav_index = None
     self._page_nav_index_key = None
-    # Sentence crops are the default source evidence; full-page column boxes
-    # remain available through the adjacent toggle.
-    self._page_nav_preferred = False
+    # Start with registered page columns, including space outside OCR
+    # boxes. The adjacent toggle still exposes individual sentence crops.
+    self._page_nav_preferred = True
     self._page_nav_view = PageColumnNavigator(self._proof_reference_host)
     self._page_nav_view.column_clicked.connect(self._on_full_page_column_clicked)
     self._page_nav_info = QLabel('选择裁决句后定位全页物理列')
@@ -1069,6 +1083,11 @@ def build_ocr_compare_panel(self):
     more_menu.addSeparator()
     # Independent full-page review: existing V5 package actions are unchanged.
     from ui.ocr.full_review_exchange import export_standalone_package, export_workspace, resume_workspace, export_next_batch, export_bound_workspace, writeback_workspace, export_compact_batch, resume_compact_batch
+    self._heading_toggle_action = more_menu.addAction(toggle_text())
+    self._heading_toggle_action.setCheckable(True)
+    self._heading_toggle_action.toggled.connect(lambda state: toggle_headings(self, state))
+    self._heading_editor_action = more_menu.addAction(heading_title())
+    self._heading_editor_action.triggered.connect(lambda _checked=False: open_headings(self))
     for title, handler in (
         ("单独导出出版级AI裁决包", export_standalone_package),
         ("一键导出出版级AI裁决包＋本地工作区", lambda tab: export_bound_workspace(tab,paired=True)),
@@ -1185,6 +1204,16 @@ def build_ocr_compare_panel(self):
         self._full_layout_buttons[mode] = button
         full_layout_row.addWidget(button)
     self._full_layout_buttons["boxes"].setChecked(True)
+    self._heading_toggle = QCheckBox(toggle_text(), full_layout_bar)
+    self._heading_toggle.setObjectName("enableHeadingBoxes")
+    self._heading_toggle.toggled.connect(lambda state: toggle_headings(self, state))
+    full_layout_row.addWidget(self._heading_toggle)
+    self._mark_chapter_btn = QPushButton(heading_title(), full_layout_bar)
+    self._mark_chapter_btn.setObjectName("markChapterHeading")
+    self._mark_chapter_btn.setMinimumHeight(29)
+    self._mark_chapter_btn.clicked.connect(lambda _checked=False: open_headings(self))
+    full_layout_row.addWidget(self._mark_chapter_btn)
+    sync_controls(self, False)
     full_layout_row.addStretch(1)
     full_layout_bar.setVisible(False)
     self._full_layout_bar = full_layout_bar

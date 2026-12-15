@@ -73,6 +73,7 @@ class InterfacePreferenceManager(QObject):
         self.language = normalize_language(language)
         self.theme = normalize_theme(theme)
         self._theme_guard: set[int] = set()
+        self._bulk_theme = False
         self._translate_guard: set[int] = set()
         self._pending_theme_updates: dict[int, QWidget] = {}
         self._theme_update_timer = QTimer(self)
@@ -98,14 +99,23 @@ class InterfacePreferenceManager(QObject):
         self.theme = normalize_theme(theme)
         self.app.setProperty("nfTheme", self.theme)
         self.app.setProperty("nfDarkMode", self.theme == THEME_DARK)
-        if self.theme == THEME_DARK:
-            self.app.setPalette(dark_palette())
-            self.app.setStyleSheet(darken_stylesheet(self.base_stylesheet))
-        else:
-            self.app.setPalette(QPalette(self._default_palette))
-            self.app.setStyleSheet(self.base_stylesheet)
-        for widget in list(self.app.allWidgets()):
-            self._apply_widget_theme(widget)
+        # Global palette/QSS already reaches every widget. Inline styles
+        # are additional overrides; eagerly convert visible widgets only.
+        # Hidden workspaces keep their instance and adopt the current skin
+        # as they show, instead of repainting the entire app twice.
+        self._bulk_theme = True
+        try:
+            if self.theme == THEME_DARK:
+                self.app.setPalette(dark_palette())
+                self.app.setStyleSheet(darken_stylesheet(self.base_stylesheet))
+            else:
+                self.app.setPalette(QPalette(self._default_palette))
+                self.app.setStyleSheet(self.base_stylesheet)
+            for widget in self.app.allWidgets():
+                if widget.isVisible() and widget.styleSheet():
+                    self._apply_widget_theme(widget)
+        finally:
+            self._bulk_theme = False
 
     def apply_language(self, language: str) -> None:
         self.language = normalize_language(language)
@@ -116,6 +126,11 @@ class InterfacePreferenceManager(QObject):
     def eventFilter(self, obj, event):
         try:
             et = event.type()
+            # Keep accessible help text; suppress floating hover windows only.
+            if et == QEvent.ToolTip:
+                return True
+            if self._bulk_theme and et in (QEvent.StyleChange, QEvent.UpdateRequest, QEvent.Paint):
+                return False
             if et not in (QEvent.Show, QEvent.StyleChange) and (
                 self.language == LANG_ZH
                 or et not in (QEvent.WindowTitleChange, QEvent.ToolTipChange, QEvent.UpdateRequest, QEvent.Paint)
@@ -127,8 +142,8 @@ class InterfacePreferenceManager(QObject):
                 if obj.metaObject().className() == "QScrollBar":
                     return False
                 if et in self._LIFECYCLE_EVENTS:
-                    if self.theme == THEME_DARK:
-                        self._apply_widget_theme(obj)
+                    if obj.styleSheet():
+                        self._apply_widget_theme(obj, accept_new_source=True)
                     if self.language != LANG_ZH:
                         self._translate_widget(obj, force=False)
                 elif et in (QEvent.WindowTitleChange, QEvent.ToolTipChange) and self.language != LANG_ZH:
@@ -368,13 +383,9 @@ class InterfacePreferenceManager(QObject):
                     setattr(widget, "_nf_i18n_tree_header_applied", applieds)
 
             if isinstance(widget, QMenu):
-                current = widget.title()
-                if current:
-                    source = self._source_attr(widget, "menu_title", current)
-                    target = translate_text(source, self.language)
-                    if current != target:
-                        widget.setTitle(target)
-                    self._remember_applied(widget, "menu_title", target)
+                # The menu title aliases the QAction in its parent menu bar.
+                # Use one canonical translation slot, not competing copies.
+                self._translate_actions((widget.menuAction(),))
 
             self._translate_actions(widget.actions())
         finally:
