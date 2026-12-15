@@ -43,11 +43,12 @@ MAX_DOWNLOAD_BYTES = 768 * 1024**2
 # not linger and create mixed-version imports.
 MANAGED_PATHS = (
     "adapters", "ai", "assets", "builder", "core", "docs", "engine", "models",
-    "native", "packaging", "tests", "third_party", "tools", "ui", "utils",
+    "native", "novel_formatter", "packaging", "scripts", "siwc_bridge", "tests", "third_party", "tools", "ui", "utils",
     ".github",
-    ".gitignore", "ACKNOWLEDGEMENTS.md", "LICENSE", "README.md", "VERSION",
+    ".gitignore", "ACKNOWLEDGEMENTS.md", "LICENSE", "README.md", "README.en.md", "README.ja.md", "VERSION",
+    "icon.ico",
     "bootstrap.py", "gui_pyside6.py", "requirements.txt",
-    "requirements-handwriting-openvino.txt", "run.py", "run_novel_formatter.command",
+    "requirements-handwriting-openvino.txt", "requirements-screenai.txt", "run.py", "run_novel_formatter.command",
     "update_novel_formatter.command", "启动Mac.command", "启动Windows.bat",
     "build_apple_vision_helper.command", "prepare_48px_ar.command", "pytest.ini",
 )

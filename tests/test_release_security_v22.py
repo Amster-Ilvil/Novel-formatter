@@ -120,5 +120,31 @@ class SecurityTests(unittest.TestCase):
         self.assertIn('self._make_card(f"Novel Formatter {VERSION}")', (ROOT / "ui/settings/tab.py").read_text(encoding="utf-8"))
 
 
+    def test_required_public_runtime_resources_are_present(self):
+        for name in (
+            "engine/full_review_tools/GPT_PROMPT.txt",
+            "engine/full_review_tools/COMPACT_AI_PROMPT.txt",
+            "engine/manual_chapter_headings.py",
+            "ui/ocr/manual_chapter_dialog.py",
+            "adapters/screenai_native_runtime/chromium_stubs.c",
+            "assets/screenai/selftest_ja_vertical.png",
+            "requirements-screenai.txt",
+            "siwc_bridge/install_macos.sh",
+        ):
+            with self.subTest(name=name):
+                self.assertTrue((ROOT / name).is_file())
+        prompt = ROOT / "engine/full_review_tools/COMPACT_AI_PROMPT.txt"
+        self.assertIn("分歧逐组原图盲裁", prompt.read_text(encoding="utf-8"))
+
+    def test_privacy_file_boundaries(self):
+        from scripts.privacy_audit import path_violations
+        for filename in ("tmp/.env.staging", ".venv-local/site.py", "book.pdf", "weights/model.onnx",
+                         "config/credentials.json", ".netrc", "credentials/private.key"):
+            with self.subTest(filename=filename):
+                self.assertTrue(path_violations([filename]))
+        self.assertFalse(path_violations([".env.example", "models/document.py",
+                                          "assets/screenai/selftest_ja_vertical.png"]))
+
+
 if __name__ == "__main__":
     unittest.main()

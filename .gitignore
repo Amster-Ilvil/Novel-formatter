@@ -17,6 +17,10 @@ env/
 *.pem
 *.p12
 *.pfx
+*.key
+.netrc
+credentials.json
+secrets.json
 
 # Runtime logs, debug inputs and caches
 debug/

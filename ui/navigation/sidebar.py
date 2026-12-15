@@ -14,7 +14,7 @@ from ui.theme_palette import THEME_LIGHT, THEME_DARK
 from ui.theme.tokens import (
     BG, SIDEBAR_BG, CARD, BORDER, ACC, ACC_TEXT, INK, MUTED, SURFACE, DISABLED_FG, CLICKABLE_HOVER, HERO_A, HERO_B,
 )
-from ui.design.components import DesignBrandLabel, DesignNavButton, tinted_svg_icon
+from ui.design.components import DesignBrandLabel, DesignNavButton
 from ui.design.metrics import SIDEBAR_WIDTH, SIDEBAR_PAD_X, SIDEBAR_PAD_TOP, SIDEBAR_ITEM_GAP, SIDEBAR_BRAND_GAP
 from core.command_catalog import PRIMARY_NAVIGATION_SPECS, primary_navigation_shortcut_label
 
@@ -205,7 +205,6 @@ class Sidebar(QWidget):
         for icon_name, label in self.ITEMS:
             btn = DesignNavButton(label)
             icon_path = icon_root / f"{icon_name}.svg"
-            active_icon_path = icon_root / f"{icon_name}_active.svg"
             if icon_path.exists():
                 icon = QIcon()
                 # QIcon state variants keep the selected icon blue while preserving

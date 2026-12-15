@@ -17,6 +17,8 @@
 
 > Japanese vertical-text OCR · Multi-engine comparison and fusion · Image-text proofreading · Formatter · EPUB · AI review and repair packages · AI image-text processing
 
+**Source version: 2.7.** The classic workspace layout is retained, with theme and language switches in the lower left.
+
 ## Key Features
 
 - **Project workspace**: Keeps pages, OCR results, human decisions, formatting, and EPUB production in one project. Supports project recovery, backups, and file-integrity checks.

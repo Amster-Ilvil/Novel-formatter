@@ -27,6 +27,9 @@ FORBIDDEN_NAMES = {
     ".env",
     ".env.local",
     ".env.production",
+    ".netrc",
+    "credentials.json",
+    "secrets.json",
 }
 FORBIDDEN_PARTS = {
     ".runtime",
@@ -53,6 +56,11 @@ FORBIDDEN_SUFFIXES = {
     ".sqlite3",
     ".epub",
     ".docx",
+    ".pdf",
+    ".pem",
+    ".p12",
+    ".pfx",
+    ".key",
 }
 MODEL_SUFFIXES = {".pth", ".pt", ".onnx", ".ckpt", ".safetensors"}
 
@@ -90,14 +98,13 @@ def path_violations(paths: list[str]) -> list[str]:
     problems: list[str] = []
     for raw in paths:
         p = PurePosixPath(raw)
-        lower_parts = {part.lower() for part in p.parts}
-        if p.name.lower() in FORBIDDEN_NAMES:
+        if p.name.lower() in FORBIDDEN_NAMES or (p.name.lower().startswith(".env.") and p.name.lower() != ".env.example"):
             problems.append(f"forbidden tracked environment file: {raw}")
-        if any(part.lower() in FORBIDDEN_PARTS for part in p.parts):
+        if any(part.lower() in FORBIDDEN_PARTS or part.lower().startswith(".venv") for part in p.parts):
             problems.append(f"forbidden tracked runtime/generated path: {raw}")
         if p.suffix.lower() in FORBIDDEN_SUFFIXES:
             problems.append(f"forbidden tracked user/generated file: {raw}")
-        if "models" in lower_parts and p.suffix.lower() in MODEL_SUFFIXES:
+        if p.suffix.lower() in MODEL_SUFFIXES:
             problems.append(f"model weight must not be tracked: {raw}")
     return problems
 
