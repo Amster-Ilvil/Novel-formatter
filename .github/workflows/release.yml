@@ -328,14 +328,9 @@ jobs:
 
           本 Release 直接由当前 main 提交 **${GITHUB_SHA}** 在 GitHub Actions 干净环境中构建。
 
-          ### v2.6 更新（相对 v2.5）
-          - **OCR 引擎**：更新 Hayai OCR 至 v2.7 Supernova ONNX INT8，扩展 PaddleOCR AI Studio，并加入实验性 ScreenAI 本地 OCR。
-          - **图文复核**：完善全页、物理列及句子联动，增强多模型证据、跨页边界和数字复核。
-          - **AI 裁决**：支持 V5 外部裁决结果导入、定向证据导出与人工确认。
-          - **AI 图文处理**：独立图文处理工作区，支持多模态文字提取、可选翻译及 EPUB 制作。
-          - **工作区**：完善项目恢复、备份与完整性校验，并加入实验性原生字形复核及图文区域建议。
-
-          本版从 GitHub main 的 VERSION=2.6 提交构建，不使用本地实验 ZIP。部分功能仍处于实验阶段。
+          ### 本次构建
+          - 按当前 main 的 `VERSION` 构建 Windows、macOS（Apple Silicon / Intel）及 Linux（x86_64 / ARM64）安装包。
+          - 附件由 GitHub Actions 干净环境构建，并附带 SHA-256 校验清单。
 
           ### 安全及验证说明
           - 发布包不内置任何 OCR 权重或用户数据。首次运行可能下载安装独立 Python 和主程序依赖；请勿在不信任网络中使用自动安装。
