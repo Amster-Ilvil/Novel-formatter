@@ -97,7 +97,7 @@ def _recognizer_viewport_mode(recognition_engine: str) -> str:
     mode = get_ocr_engine_profile(recognition_engine).viewport_mode
     return "compact" if mode in {"compact", "line", "short_block"} else "context"
 
-COLUMN_DETECTOR_VERSION = "component-geometry-v37-tilted-cluster-merge"
+COLUMN_DETECTOR_VERSION = "component-geometry-v38-coherent-tilt-chain"
 LEGACY_COLUMN_TRANSPORT_VERSION = "shared-geometry-model-transport-v5-isolated-scan-tail"
 CANONICAL_COLUMN_TRANSPORT_VERSION = "shared-geometry-model-transport-v9-local-slot"
 CANONICAL_SENTENCE_TRANSPORT_VERSION = "canonical-multicolumn-sentence-v53-role2+local-slot-v2"
@@ -2304,9 +2304,9 @@ def _refresh_component_cluster_stats(cluster: dict) -> None:
     cluster["median_area"] = _percentile([item.area for item in items], 0.50)
 
 
-def _component_tilt_metrics(components: Sequence[_InkComponent]) -> tuple[float, float]:
+def _component_tilt_metrics(components: Sequence[_InkComponent]) -> tuple[float, float, float]:
     if len(components) < 4:
-        return 0.0, 0.0
+        return 0.0, 0.0, 0.0
     xs = [float(item.center_x) for item in components]
     ys = [float(item.center_y) for item in components]
     mean_x = sum(xs) / len(xs)
@@ -2314,11 +2314,62 @@ def _component_tilt_metrics(components: Sequence[_InkComponent]) -> tuple[float,
     variance_x = sum((value - mean_x) ** 2 for value in xs)
     variance_y = sum((value - mean_y) ** 2 for value in ys)
     if variance_x <= 0 or variance_y <= 0:
-        return 0.0, 0.0
+        return 0.0, 0.0, 0.0
     covariance = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys))
+    slope = covariance / variance_y
     correlation = covariance / math.sqrt(variance_x * variance_y)
-    drift = abs(covariance / variance_y) * (max(ys) - min(ys))
-    return drift, abs(correlation)
+    drift = abs(slope) * (max(ys) - min(ys))
+    return drift, abs(correlation), abs(slope)
+
+
+def _merge_coherent_tilt_chains(
+    clusters: Sequence[dict], typical_width: float, close_limit: float,
+) -> tuple[list[dict], bool]:
+    ordered = sorted(clusters, key=lambda item: float(item["center"]))
+    runs: list[list[dict]] = []
+    current: list[dict] = []
+    for cluster in ordered:
+        if current and float(cluster["center"]) - float(current[-1]["center"]) > close_limit:
+            runs.append(current)
+            current = []
+        current.append(cluster)
+    if current:
+        runs.append(current)
+
+    result: list[dict] = []
+    merged_any = False
+    for run in runs:
+        components = [item for cluster in run for item in cluster["components"]]
+        drift, correlation, slope = _component_tilt_metrics(components)
+        y_centers = [
+            sum(item.center_y for item in cluster["components"]) / len(cluster["components"])
+            for cluster in run
+        ]
+        slope_sign = 1.0 if slope > 0 else -1.0
+        monotonic = (
+            sum((right - left) * slope_sign > 0 for left, right in zip(y_centers, y_centers[1:]))
+            / max(1, len(y_centers) - 1)
+        )
+        chain_is_column = (
+            len(run) >= 4
+            and len(components) >= 8
+            and max(y_centers) - min(y_centers) >= typical_width * 4
+            and 0.08 <= slope <= 0.55
+            and drift >= typical_width * 2.0
+            and correlation >= 0.90
+            and monotonic >= 0.80
+        )
+        if not chain_is_column:
+            result.extend(run)
+            continue
+        weights = [max(1.0, float(cluster.get("weight", 1.0))) for cluster in run]
+        weight = sum(weights)
+        center = sum(float(cluster["center"]) * weight for cluster, weight in zip(run, weights)) / weight
+        merged = {"components": components, "center": center, "weight": weight, "tilt_rejoined": True}
+        _refresh_component_cluster_stats(merged)
+        result.append(merged)
+        merged_any = True
+    return result, merged_any
 
 
 def _merge_tilted_component_clusters(
@@ -2335,15 +2386,21 @@ def _merge_tilted_component_clusters(
         return ordered
     centers = [float(item["center"]) for item in ordered]
     gaps = [right - left for left, right in zip(centers, centers[1:])]
-    largest_gaps = sorted(gaps, reverse=True)[:max(1, math.ceil(len(gaps) / 3))]
+    largest_gaps = sorted(gaps, reverse=True)[:max(1, math.ceil(len(gaps) / 5))]
     reference_pitch = float(median(largest_gaps))
     typical_cluster_width = float(median(
         max(1, max(c.right for c in item["components"]) - min(c.left for c in item["components"]))
         for item in ordered
     ))
-    close_limit = min(typical_cluster_width * 1.45, reference_pitch * 0.20)
+    close_limit = min(typical_cluster_width * 1.45, reference_pitch * 0.30)
     if close_limit <= 0:
         return ordered
+
+    chain_merged, merged_chain = _merge_coherent_tilt_chains(
+        ordered, typical_width, close_limit
+    )
+    if merged_chain:
+        return _merge_tilted_component_clusters(chain_merged, typical_width)
 
     candidate_edges = []
     for index, (left, right, gap) in enumerate(zip(ordered, ordered[1:], gaps)):
@@ -2357,11 +2414,11 @@ def _merge_tilted_component_clusters(
             min(left_span, right_span) / max(left_span, right_span) <= 0.35
             and min(left_count, right_count) / max(left_count, right_count) <= 0.35
         )
-        combined_drift, combined_correlation = _component_tilt_metrics(
+        combined_drift, combined_correlation, _combined_slope = _component_tilt_metrics(
             left["components"] + right["components"]
         )
-        left_drift, left_correlation = _component_tilt_metrics(left["components"])
-        right_drift, right_correlation = _component_tilt_metrics(right["components"])
+        left_drift, left_correlation, left_slope = _component_tilt_metrics(left["components"])
+        right_drift, right_correlation, right_slope = _component_tilt_metrics(right["components"])
         left_mean_y = sum(item.center_y for item in left["components"]) / len(left["components"])
         right_mean_y = sum(item.center_y for item in right["components"]) / len(right["components"])
         mean_y_delta = abs(right_mean_y - left_mean_y)
@@ -2372,7 +2429,7 @@ def _merge_tilted_component_clusters(
             and min(left_correlation, right_correlation) >= 0.25
             and combined_drift >= typical_width * 0.85
             and combined_correlation >= 0.70
-            and pair_slope <= 0.25
+            and pair_slope <= max(0.25, 2.0 * max(left_slope, right_slope))
         )
         union_width = max(
             max(c.right for c in left["components"]),
@@ -3256,6 +3313,12 @@ def _component_full_glyph_bounds(
         slot_width * 0.47,
         max(provisional_half * 1.34, typical_height * 0.72),
     )
+    if force_full_envelope and body_components:
+        tilted_half_envelope = max(abs(component.center_x - center) for component in body_components)
+        candidate_radius = min(
+            slot_width * 0.47,
+            max(candidate_radius, tilted_half_envelope + typical_width * 0.50),
+        )
     nearby = [
         component
         for component in components
@@ -3817,7 +3880,11 @@ def _detect_vertical_columns_components(
                 # components centred on this physical column establish its body
                 # strip; recovered short columns still retain their tiny marks.
                 centre_tolerance = max(2.0, typical_width * 0.70)
-                if bool(cluster.get("assumed_single_column") or cluster.get("detached_title_candidate")):
+                if bool(
+                    cluster.get("assumed_single_column")
+                    or cluster.get("detached_title_candidate")
+                    or cluster.get("tilt_rejoined")
+                ):
                     # The source is already one physical column.  Its printed
                     # glyphs can fragment into several x-bands (radicals, kana
                     # side strokes, punctuation), so do not re-apply the normal
@@ -3842,6 +3909,7 @@ def _detect_vertical_columns_components(
                     force_full_envelope=bool(
                         cluster.get("recovered_short")
                         or cluster.get("restored_edge")
+                        or cluster.get("tilt_rejoined")
                         or cluster.get("assumed_single_column")
                         or cluster.get("detached_title_candidate")
                     ),
