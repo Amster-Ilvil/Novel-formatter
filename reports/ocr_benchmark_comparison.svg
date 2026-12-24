@@ -90,7 +90,7 @@
 <rect x="891.0" y="192.8" width="9.7" height="197.2" fill="#3478b8"/>
 <text x="891.0" y="405" text-anchor="end" transform="rotate(-42 891.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">thin</text>
 <rect x="917.3" y="264.3" width="9.7" height="125.7" fill="#c87842"/>
-<rect x="927.0" y="213.8" width="9.7" height="176.2" fill="#3478b8"/>
+<rect x="927.0" y="167.5" width="9.7" height="222.5" fill="#3478b8"/>
 <text x="927.0" y="405" text-anchor="end" transform="rotate(-42 927.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">tilted</text>
 <rect x="372" y="475" width="13" height="13" fill="#c87842"/>
 <text x="392.0" y="486.0" text-anchor="start" font-family="Arial, sans-serif" font-size="12" fill="#243244" >main baseline</text>
