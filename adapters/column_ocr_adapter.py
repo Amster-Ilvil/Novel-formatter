@@ -2309,10 +2309,9 @@ def _merge_tilted_component_clusters(
 ) -> list[dict]:
     """Merge repeated, vertically-overlapping x-fragments before Ruby analysis.
 
-    A coherent skew can make glyphs from one physical column fall into two
-    adjacent x-centre clusters.  Rejoin only a repeated small-gap pattern whose
-    gaps are much smaller than the remaining column pitch; isolated ambiguous
-    pairs and uniformly crowded columns stay separate.
+    A coherent skew can leave a short tail fragment beside each physical column.
+    Rejoin only repeated small-gap pairs with strong span-and-count evidence of
+    such a fragment; similarly supported neighboring body columns stay separate.
     """
     ordered = sorted(clusters, key=lambda item: float(item["center"]))
     if len(ordered) < 4:
@@ -2335,6 +2334,12 @@ def _merge_tilted_component_clusters(
         left_span = max(1, int(left["bottom"]) - int(left["top"]))
         right_span = max(1, int(right["bottom"]) - int(right["top"]))
         overlap_ratio = overlap / min(left_span, right_span)
+        left_count = max(1, int(left.get("count", len(left["components"]))))
+        right_count = max(1, int(right.get("count", len(right["components"]))))
+        fragment_like = (
+            min(left_span, right_span) / max(left_span, right_span) <= 0.35
+            and min(left_count, right_count) / max(left_count, right_count) <= 0.35
+        )
         union_width = max(
             max(c.right for c in left["components"]),
             max(c.right for c in right["components"]),
@@ -2346,6 +2351,7 @@ def _merge_tilted_component_clusters(
             gap <= close_limit
             and overlap_ratio >= 0.75
             and min(left_span, right_span) >= typical_width * 1.3
+            and fragment_like
             and union_width <= typical_cluster_width * 2.7
         ):
             candidate_edges.append(index)

@@ -20,7 +20,10 @@ from adapters import apple_vision_adapter
 from adapters import pdf_input
 from adapters.ocr_engine_common import _run_bounded_crop_jobs
 from adapters.paddle_ocr_worker import _iter_batch_outputs
-from adapters.column_ocr_adapter import _should_assume_single_column_source, detect_vertical_columns
+from adapters.column_ocr_adapter import (
+    _InkComponent, _merge_tilted_component_clusters,
+    _should_assume_single_column_source, detect_vertical_columns,
+)
 from adapters.vision_backends.base import OCRBlock, OCRResult
 from adapters.vision_backends.native_helper_backend import _map_bbox_from_vertical_preprocess
 from adapters.result_export import export_text_result
@@ -64,6 +67,33 @@ class FakeVisionBackend:
 
 
 class OcrGeometryRegressions(unittest.TestCase):
+    def test_tilt_merge_rejects_pairs_of_fully_supported_upright_columns(self):
+        def cluster(center, top, bottom, count, width=10):
+            items = []
+            for index in range(count):
+                y = round(top + (bottom - top - 10) * index / max(1, count - 1))
+                items.append(_InkComponent(round(center - width / 2), y,
+                                           round(center + width / 2), y + 10, 100))
+            return {
+                "components": items, "center": center, "weight": count,
+                "count": count, "top": top, "bottom": bottom,
+            }
+
+        upright_pairs = [cluster(x, 10, 100, 5) for x in (100, 112, 300, 312)]
+        self.assertEqual(
+            len(_merge_tilted_component_clusters(upright_pairs, typical_width=10)), 4,
+        )
+
+        tilted_tails = [
+            cluster(100, 447, 1141, 17, width=24),
+            cluster(124, 1092, 1141, 2, width=24),
+            cluster(430, 447, 1141, 17, width=24),
+            cluster(454, 1092, 1141, 2, width=24),
+        ]
+        self.assertEqual(
+            len(_merge_tilted_component_clusters(tilted_tails, typical_width=24)), 2,
+        )
+
     def test_synthetic_layout_matrix_retains_columns_and_reading_order(self):
         for page_index, scenario in enumerate(SCENARIOS):
             with self.subTest(scenario=scenario):
