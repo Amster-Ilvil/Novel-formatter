@@ -111,6 +111,26 @@ class OcrGeometryRegressions(unittest.TestCase):
             len(_merge_tilted_component_clusters(staggered_upright_pairs, typical_width=10)), 4,
         )
 
+        def slanted_cluster(center, top, bottom, slope=0.05, count=8):
+            items = []
+            mid_y = (top + bottom - 10) / 2
+            for index in range(count):
+                y = round(top + (bottom - top - 10) * index / max(1, count - 1))
+                x = center + slope * (y - mid_y)
+                items.append(_InkComponent(round(x - 5), y, round(x + 5), y + 10, 100))
+            return {
+                "components": items, "center": center, "weight": count,
+                "count": count, "top": top, "bottom": bottom,
+            }
+
+        staggered_slanted_pairs = [
+            slanted_cluster(100, 0, 90), slanted_cluster(118, 40, 130),
+            slanted_cluster(400, 0, 90), slanted_cluster(418, 40, 130),
+        ]
+        self.assertEqual(
+            len(_merge_tilted_component_clusters(staggered_slanted_pairs, typical_width=10)), 4,
+        )
+
         tilted_tails = [
             cluster(100, 447, 1141, 17, width=24),
             cluster(124, 1092, 1141, 2, width=24),

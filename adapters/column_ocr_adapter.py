@@ -2362,12 +2362,17 @@ def _merge_tilted_component_clusters(
         )
         left_drift, left_correlation = _component_tilt_metrics(left["components"])
         right_drift, right_correlation = _component_tilt_metrics(right["components"])
+        left_mean_y = sum(item.center_y for item in left["components"]) / len(left["components"])
+        right_mean_y = sum(item.center_y for item in right["components"]) / len(right["components"])
+        mean_y_delta = abs(right_mean_y - left_mean_y)
+        pair_slope = gap / mean_y_delta if mean_y_delta > 0 else float("inf")
         split_tilt_like = (
             0.10 <= overlap_ratio < 0.75
             and min(left_drift, right_drift) >= typical_width * 0.15
             and min(left_correlation, right_correlation) >= 0.25
             and combined_drift >= typical_width * 0.85
             and combined_correlation >= 0.70
+            and pair_slope <= 0.25
         )
         union_width = max(
             max(c.right for c in left["components"]),
