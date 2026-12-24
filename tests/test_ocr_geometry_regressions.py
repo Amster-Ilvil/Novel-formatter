@@ -33,6 +33,8 @@ from core.artifact_pipeline import CheckpointStore
 from core.runtime_task_state import RuntimeTaskRegistry
 from models.document import Block, BlockType, BoundingBox, UnifiedDocument
 from ocr_synthetic_pages import make_page, SCENARIOS
+from scripts.benchmark_ocr_cache import DEFAULT_OUTPUT as CACHE_BENCHMARK_DEFAULT_OUTPUT
+from scripts.benchmark_ocr_columns import DEFAULT_OUTPUT as COLUMN_BENCHMARK_DEFAULT_OUTPUT
 
 
 def _iou(a, b) -> float:
@@ -68,6 +70,16 @@ class FakeVisionBackend:
 
 
 class OcrGeometryRegressions(unittest.TestCase):
+    def test_benchmark_defaults_never_overwrite_committed_baselines(self):
+        self.assertNotEqual(
+            COLUMN_BENCHMARK_DEFAULT_OUTPUT,
+            ROOT / "reports" / "ocr_benchmark_baseline.json",
+        )
+        self.assertNotEqual(
+            CACHE_BENCHMARK_DEFAULT_OUTPUT,
+            ROOT / "reports" / "ocr_cache_baseline.json",
+        )
+
     def test_tilt_merge_rejects_pairs_of_fully_supported_upright_columns(self):
         def cluster(center, top, bottom, count, width=10):
             items = []

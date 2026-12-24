@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_OUTPUT = ROOT / "reports" / "ocr_cache_latest.json"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from ocr_synthetic_pages import write_suite
@@ -78,7 +79,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pages", type=int, default=100)
     parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--output", type=Path, default=ROOT / "reports" / "ocr_cache_baseline.json")
+    parser.add_argument(
+        "--output", type=Path, default=DEFAULT_OUTPUT,
+        help="result path (default preserves the committed baseline)",
+    )
     parser.add_argument("--worker-manifest", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--worker-cache", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
