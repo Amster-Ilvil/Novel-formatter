@@ -59,6 +59,48 @@ except ImportError:  # Imported as adapters.paddle_ocr_worker in tests/tools.
 _VL_SKIP_LABELS = {"table", "image", "figure", "chart", "formula", "seal"}
 
 
+def _iter_batch_outputs(paths, batch_size, batch_call, single_call, *, on_batch_failure=None):
+    """Use batching until repeated failures prove the runtime incompatible.
+
+    A bad page/chunk falls back in isolation; later healthy chunks still get a
+    batch attempt. Two consecutive batch failures disable batching for the rest
+    of this request, avoiding repeated slow failures on a broken runtime.
+    """
+    values = list(paths)
+    size = max(1, int(batch_size or 1))
+    if len(values) <= 1 or size <= 1:
+        for path in values:
+            yield single_call(path)
+        return
+
+    batch_enabled = True
+    consecutive_failures = 0
+    for start in range(0, len(values), size):
+        chunk = values[start:start + size]
+        if not batch_enabled:
+            for path in chunk:
+                yield single_call(path)
+            continue
+        started = time.perf_counter()
+        try:
+            outputs = list(batch_call(chunk))
+            if len(outputs) != len(chunk):
+                raise RuntimeError(
+                    f"批量结果数量异常：输入 {len(chunk)}，输出 {len(outputs)}"
+                )
+        except Exception as exc:
+            if callable(on_batch_failure):
+                on_batch_failure(chunk, exc, max(0.0, time.perf_counter() - started))
+            for path in chunk:
+                yield single_call(path)
+            consecutive_failures += 1
+            if consecutive_failures >= 2:
+                batch_enabled = False
+            continue
+        consecutive_failures = 0
+        yield from outputs
+
+
 def _blocks_from_ocr_result(res) -> list[dict]:
     """PaddleOCR.predict() 单页结果 -> 统一 block 列表（ocr / structure 共用）"""
     blocks = []
@@ -337,49 +379,40 @@ def main():
     def process_paths(paths: list[str], request_id=None):
         if not paths:
             return
-        # For a single page or explicitly forced batch=1, preserve the exact
-        # historical process_path implementation and its MLX->Paddle fallback.
-        if len(paths) == 1 or requested_batch_size <= 1:
-            yield process_path(paths[0], request_id)
-            return
 
-        active_backend = getattr(engine, "_novel_formatter_vl_backend", "")
-        batch_size = min(requested_batch_size, len(paths))
-        for start in range(0, len(paths), batch_size):
-            chunk = paths[start:start + batch_size]
-            started = time.perf_counter()
-            try:
-                results = list(engine.predict(chunk, batch_size=len(chunk)))
-                if len(results) != len(chunk):
-                    raise RuntimeError(
-                        f"Paddle 批量结果数量异常：输入 {len(chunk)}，输出 {len(results)}"
-                    )
-                for path, result in zip(chunk, results):
-                    yield _payload_from_blocks(
-                        path,
-                        _flatten_result_blocks([result]),
-                        request_id,
-                        active_backend,
-                        len(chunk),
-                    )
-            except Exception as batch_exc:
-                # A model/runtime incompatibility must never turn a successful
-                # single-page implementation into a hard failure. Fall back
-                # chunk-by-chunk, preserving MLX/VL safety behavior.
-                elapsed = max(0.0, time.perf_counter() - started)
-                print(
-                    f"PaddleOCR batch warning: 批量 {len(chunk)} 失败，回退逐页；耗时={elapsed:.3f}s：{batch_exc}",
-                    file=sys.stderr,
-                    flush=True,
+        def batch_call(chunk):
+            active_backend = getattr(engine, "_novel_formatter_vl_backend", "")
+            results = list(engine.predict(chunk, batch_size=len(chunk)))
+            if len(results) != len(chunk):
+                raise RuntimeError(
+                    f"Paddle 批量结果数量异常：输入 {len(chunk)}，输出 {len(results)}"
                 )
-                # A persistent incompatibility should be learned for the rest
-                # of this request; otherwise every following chunk would pay the
-                # same failed batch attempt before falling back again.
-                for path in chunk:
-                    yield process_path(path, request_id)
-                for remaining in paths[start + len(chunk):]:
-                    yield process_path(remaining, request_id)
-                return
+            return [
+                _payload_from_blocks(
+                    path,
+                    _flatten_result_blocks([result]),
+                    request_id,
+                    active_backend,
+                    len(chunk),
+                )
+                for path, result in zip(chunk, results)
+            ]
+
+        def on_batch_failure(chunk, batch_exc, elapsed):
+            print(
+                f"PaddleOCR batch warning: 批量 {len(chunk)} 失败，回退当前批次逐页；"
+                f"耗时={elapsed:.3f}s：{batch_exc}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+        yield from _iter_batch_outputs(
+            paths,
+            requested_batch_size,
+            batch_call,
+            lambda path: process_path(path, request_id),
+            on_batch_failure=on_batch_failure,
+        )
 
     if args.server:
         for line in sys.stdin:

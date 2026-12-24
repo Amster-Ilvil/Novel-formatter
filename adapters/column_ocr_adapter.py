@@ -36,6 +36,7 @@ from bisect import bisect_left, bisect_right
 from difflib import SequenceMatcher
 from dataclasses import dataclass, replace
 from pathlib import Path
+from statistics import median
 from typing import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
@@ -96,7 +97,7 @@ def _recognizer_viewport_mode(recognition_engine: str) -> str:
     mode = get_ocr_engine_profile(recognition_engine).viewport_mode
     return "compact" if mode in {"compact", "line", "short_block"} else "context"
 
-COLUMN_DETECTOR_VERSION = "component-geometry-v36-local-slot"
+COLUMN_DETECTOR_VERSION = "component-geometry-v37-tilted-cluster-merge"
 LEGACY_COLUMN_TRANSPORT_VERSION = "shared-geometry-model-transport-v5-isolated-scan-tail"
 CANONICAL_COLUMN_TRANSPORT_VERSION = "shared-geometry-model-transport-v9-local-slot"
 CANONICAL_SENTENCE_TRANSPORT_VERSION = "canonical-multicolumn-sentence-v53-role2+local-slot-v2"
@@ -2303,6 +2304,86 @@ def _refresh_component_cluster_stats(cluster: dict) -> None:
     cluster["median_area"] = _percentile([item.area for item in items], 0.50)
 
 
+def _merge_tilted_component_clusters(
+    clusters: Sequence[dict], typical_width: float,
+) -> list[dict]:
+    """Merge repeated, vertically-overlapping x-fragments before Ruby analysis.
+
+    A coherent skew can make glyphs from one physical column fall into two
+    adjacent x-centre clusters.  Rejoin only a repeated small-gap pattern whose
+    gaps are much smaller than the remaining column pitch; isolated ambiguous
+    pairs and uniformly crowded columns stay separate.
+    """
+    ordered = sorted(clusters, key=lambda item: float(item["center"]))
+    if len(ordered) < 4:
+        return ordered
+    centers = [float(item["center"]) for item in ordered]
+    gaps = [right - left for left, right in zip(centers, centers[1:])]
+    largest_gaps = sorted(gaps, reverse=True)[:max(1, math.ceil(len(gaps) / 3))]
+    reference_pitch = float(median(largest_gaps))
+    typical_cluster_width = float(median(
+        max(1, max(c.right for c in item["components"]) - min(c.left for c in item["components"]))
+        for item in ordered
+    ))
+    close_limit = min(typical_cluster_width * 1.45, reference_pitch * 0.20)
+    if close_limit <= 0:
+        return ordered
+
+    candidate_edges = []
+    for index, (left, right, gap) in enumerate(zip(ordered, ordered[1:], gaps)):
+        overlap = max(0, min(int(left["bottom"]), int(right["bottom"])) - max(int(left["top"]), int(right["top"])))
+        left_span = max(1, int(left["bottom"]) - int(left["top"]))
+        right_span = max(1, int(right["bottom"]) - int(right["top"]))
+        overlap_ratio = overlap / min(left_span, right_span)
+        union_width = max(
+            max(c.right for c in left["components"]),
+            max(c.right for c in right["components"]),
+        ) - min(
+            min(c.left for c in left["components"]),
+            min(c.left for c in right["components"]),
+        )
+        if (
+            gap <= close_limit
+            and overlap_ratio >= 0.75
+            and min(left_span, right_span) >= typical_width * 1.3
+            and union_width <= typical_cluster_width * 2.7
+        ):
+            candidate_edges.append(index)
+
+    if len(candidate_edges) < 2:
+        return ordered
+    close_gaps = [gaps[index] for index in candidate_edges]
+    edge_set = set(candidate_edges)
+    wide_gaps = [gap for index, gap in enumerate(gaps) if index not in edge_set]
+    if not wide_gaps or median(wide_gaps) < max(1.0, median(close_gaps) * 2.5):
+        return ordered
+
+    groups: list[list[dict]] = []
+    index = 0
+    while index < len(ordered):
+        group = [ordered[index]]
+        while index < len(ordered) - 1 and index in edge_set:
+            index += 1
+            group.append(ordered[index])
+        groups.append(group)
+        index += 1
+    if sum(len(group) > 1 for group in groups) < 2:
+        return ordered
+
+    result = []
+    for group in groups:
+        if len(group) == 1:
+            result.append(group[0])
+            continue
+        components = [component for item in group for component in item["components"]]
+        weight = sum(float(item.get("weight", 1.0)) for item in group)
+        center = sum(float(item["center"]) * float(item.get("weight", 1.0)) for item in group) / max(1.0, weight)
+        merged = {"components": components, "center": center, "weight": weight, "tilt_rejoined": True}
+        _refresh_component_cluster_stats(merged)
+        result.append(merged)
+    return result
+
+
 def _component_grid_phase(clusters: Sequence[dict], pitch: float) -> tuple[float | None, int]:
     """Find the dominant physical-column phase without any pixel projection."""
     if pitch <= 0 or len(clusters) < 3:
@@ -2499,7 +2580,9 @@ def _cluster_component_columns(
             previous["components"].extend(cluster["components"])
         else:
             merged.append(cluster)
-    clusters = merged
+    for cluster in merged:
+        _refresh_component_cluster_stats(cluster)
+    clusters = _merge_tilted_component_clusters(merged, typical_width)
     for cluster in clusters:
         _refresh_component_cluster_stats(cluster)
 
@@ -4378,7 +4461,9 @@ def detect_vertical_columns(
                         hard_left=x,hard_right=r,ink_score=float((gray[y:b,x:r]<128).sum()),
                         content_spans=((y,b),),estimated_chars=max(1,round((b-y)/max(1,(r-x)*1.06))),
                         full_height_slot=True))
-                return _finalize_short_geometry(gray, sorted(kept,key=lambda c:(-(c.left+c.right),c.top)))
+                return _finalize_short_geometry(
+                    gray, sorted(kept, key=lambda c: (-(c.left + c.right), c.top))
+                )
             if not fixed_region_rect and reason == "insufficient_tracks":
                 from core.native_banded_track_recovery import propose
                 tracks = propose(gray, len(columns) if failure is None else 0, max_columns)

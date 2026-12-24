@@ -81,6 +81,63 @@ def page_size(image_path: str) -> tuple[int, int]:
         return img.size  # (w, h)
 
 
+def _run_bounded_crop_jobs(entries, worker, *, max_workers: int, cancel_check=None):
+    """Run crop jobs with a small submission window and cooperative cancellation."""
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+
+    worker_count = max(1, int(max_workers))
+    in_flight_limit = worker_count * 2
+    pending = {}
+    completed = []
+    next_index = 0
+    cancelled = False
+    executor = ThreadPoolExecutor(max_workers=worker_count)
+
+    def is_cancelled() -> bool:
+        return callable(cancel_check) and bool(cancel_check())
+
+    def submit_available() -> None:
+        nonlocal next_index
+        while next_index < len(entries) and len(pending) < in_flight_limit:
+            entry = entries[next_index]
+            pending[executor.submit(worker, entry)] = entry
+            next_index += 1
+
+    try:
+        submit_available()
+        while pending:
+            if is_cancelled():
+                cancelled = True
+                break
+            done, _ = wait(pending, timeout=0.10, return_when=FIRST_COMPLETED)
+            if not done:
+                continue
+            for future in done:
+                entry = pending.pop(future)
+                try:
+                    result = future.result()
+                except InterruptedError:
+                    if not is_cancelled():
+                        raise
+                    cancelled = True
+                    break
+                completed.append((entry, result))
+            if cancelled:
+                break
+            if is_cancelled():
+                cancelled = True
+                break
+            submit_available()
+    finally:
+        if cancelled:
+            for future in pending:
+                future.cancel()
+            executor.shutdown(wait=True, cancel_futures=True)
+        else:
+            executor.shutdown(wait=True)
+    return completed, cancelled
+
+
 def _append_tail(lines: list[str], line: str, *, limit: int = 400) -> None:
     value = str(line or "").rstrip()
     if not value:
@@ -358,7 +415,6 @@ def run_ocr_engine(
     cancelled_before_recognition = False
     preparation_started = time.perf_counter()
     if crop_rect is not None or crop_top > 0 or crop_bottom > 0:
-        from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
         from adapters.apple_vision_adapter import crop_for_ocr
 
         # In multi-model column mode the fixed-region page is immutable and shared
@@ -389,53 +445,33 @@ def run_ocr_engine(
                 pending_entries.append((source_entry, source_path))
 
         # Crop only admitted body/unknown pages. Cancellation must also stop the
-        # preprocessing queue: the former pool.map/list construct waited for all
-        # queued pages even after the GUI Stop button had been pressed.
-        crop_cancelled = False
-        futures = []
-        executor = None
+        # preprocessing queue. Keep at most two jobs per worker submitted so a
+        # large book does not retain an unbounded queue of page work.
         if pending_entries:
-            executor = ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 4))
-            futures = [
-                executor.submit(
-                    crop_for_ocr,
+            max_workers = min(4, os.cpu_count() or 4)
+
+            def crop_one(entry):
+                _source_entry, source_path = entry
+                return crop_for_ocr(
                     source_path,
                     crop_top=crop_top,
                     crop_bottom=crop_bottom,
                     crop_rect=crop_rect,
                     out_dir=temp_crop_dir,
                     reuse_existing=bool(reuse_existing_crops),
+                    cancel_check=cancel_check,
                 )
-                for _source_entry, source_path in pending_entries
-            ]
-            try:
-                for (source_entry, _source_path), future in zip(pending_entries, futures):
-                    if callable(cancel_check) and cancel_check():
-                        crop_cancelled = True
-                        break
-                    while True:
-                        if callable(cancel_check) and cancel_check():
-                            crop_cancelled = True
-                            break
-                        try:
-                            cropped = future.result(timeout=0.10)
-                            break
-                        except FutureTimeout:
-                            continue
-                    if crop_cancelled:
-                        break
-                    if callable(cancel_check) and cancel_check():
-                        crop_cancelled = True
-                        break
-                    ocr_inputs_by_page[source_entry[0]] = cropped
-            finally:
-                if crop_cancelled:
-                    cancelled_before_recognition = True
-                    for future in futures:
-                        future.cancel()
-                    executor.shutdown(wait=False, cancel_futures=True)
-                else:
-                    executor.shutdown(wait=True)
+
+            cropped_results, crop_cancelled = _run_bounded_crop_jobs(
+                pending_entries,
+                crop_one,
+                max_workers=max_workers,
+                cancel_check=cancel_check,
+            )
+            for (source_entry, _source_path), cropped in cropped_results:
+                ocr_inputs_by_page[source_entry[0]] = cropped
+            if crop_cancelled:
+                cancelled_before_recognition = True
     else:
         ocr_inputs_by_page = {
             page_no: path for page_no, path in source_pages_to_ocr

@@ -40,6 +40,7 @@ import subprocess
 import argparse
 import threading
 import time
+import math
 from collections import Counter
 from pathlib import Path
 
@@ -140,7 +141,8 @@ def _estimate_mask_background(image) -> tuple[int, int, int]:
 
 def crop_for_ocr(image_path: str, crop_top: float = 0.0, crop_bottom: float = 0.0,
                   crop_rect: tuple[float, float, float, float] | None = None,
-                  out_dir: str | None = None, *, reuse_existing: bool = False) -> str:
+                  out_dir: str | None = None, *, reuse_existing: bool = False,
+                  cancel_check=None) -> str:
     """Mask everything outside the selected OCR region without changing canvas size.
 
     In multi-model mode every OCR engine consumes byte-identical fixed-region
@@ -149,6 +151,12 @@ def crop_for_ocr(image_path: str, crop_top: float = 0.0, crop_bottom: float = 0.
     """
     if crop_rect is None and crop_top <= 0 and crop_bottom <= 0:
         return image_path
+
+    def checkpoint() -> None:
+        if callable(cancel_check) and cancel_check():
+            raise InterruptedError("OCR 区域预处理已停止")
+
+    checkpoint()
 
     try:
         from PIL import Image
@@ -165,12 +173,14 @@ def crop_for_ocr(image_path: str, crop_top: float = 0.0, crop_bottom: float = 0.
     # check is repeated inside the lock because another model may finish while
     # this caller is waiting.
     with _crop_output_lock(dest):
+        checkpoint()
         if reuse_existing and dest.exists() and dest.stat().st_size > 0:
             return str(dest)
 
         with Image.open(image_path) as opened:
             image = opened.convert("RGB")
         try:
+            checkpoint()
             width, height = image.size
             if crop_rect is not None:
                 x0, y0, x1, y1 = crop_rect
@@ -200,7 +210,9 @@ def crop_for_ocr(image_path: str, crop_top: float = 0.0, crop_bottom: float = 0.
                     image_format = (dest.suffix.lstrip(".") or "PNG").upper()
                     if image_format == "JPG":
                         image_format = "JPEG"
+                    checkpoint()
                     masked.save(tmp, format=image_format)
+                    checkpoint()
                     tmp.replace(dest)
                 finally:
                     tmp.unlink(missing_ok=True)
@@ -394,6 +406,82 @@ def lines_to_blocks(
     return blocks
 
 
+def _ocr_observation_value(observation, key: str, default=None):
+    if isinstance(observation, dict):
+        return observation.get(key, default)
+    return getattr(observation, key, default)
+
+
+def _ocr_result_blocks(
+    observations, filtered_lines: list[str], page_no: int, start_order: int,
+    *, ocr_mode: str, running_headers: set[str],
+) -> list[Block] | None:
+    """Preserve native OCR block geometry when its text aligns with page output.
+
+    The flattened ``full_text`` remains authoritative. If backend observations
+    cannot be aligned exactly after the same normalization/header filters, the
+    caller retains the historical line-based block construction instead.
+    """
+    if not observations:
+        return None
+    aligned: list[tuple[str, object]] = []
+    for observation in observations:
+        raw = str(_ocr_observation_value(observation, "text", "") or "")
+        lines = filter_lines(normalize_lines(raw.splitlines(), ocr_mode), running_headers)
+        aligned.extend((line, observation) for line in lines)
+    if [line for line, _observation in aligned] != list(filtered_lines):
+        return None
+
+    result: list[Block] = []
+    for offset, (line, observation) in enumerate(aligned):
+        base = lines_to_blocks([line], page_no, start_order + offset, ocr_mode=ocr_mode)
+        if not base:
+            continue
+        block = base[0]
+        raw_box = _ocr_observation_value(observation, "bbox")
+        try:
+            if isinstance(raw_box, (list, tuple)) and len(raw_box) == 4:
+                x, y, width, height = (float(value) for value in raw_box)
+                if (
+                    all(math.isfinite(value) for value in (x, y, width, height))
+                    and -0.001 <= x <= 1.001 and -0.001 <= y <= 1.001
+                    and width > 0 and height > 0
+                ):
+                    x2, y2 = min(1.0, x + width), min(1.0, y + height)
+                    x, y = max(0.0, x), max(0.0, y)
+                    if x2 > x and y2 > y:
+                        block.bbox = BoundingBox(x, y, x2 - x, y2 - y)
+        except (TypeError, ValueError, OverflowError):
+            pass
+        try:
+            confidence = float(_ocr_observation_value(observation, "confidence", block.confidence))
+            if math.isfinite(confidence):
+                block.confidence = max(0.0, min(1.0, confidence))
+        except (TypeError, ValueError, OverflowError):
+            pass
+        direction = str(_ocr_observation_value(observation, "text_direction", "") or "")
+        if direction:
+            block.text_direction = direction
+        candidates = _ocr_observation_value(observation, "candidates", ()) or ()
+        alternatives = []
+        for candidate in candidates:
+            try:
+                if isinstance(candidate, dict):
+                    text = str(candidate.get("text") or "")
+                    score = float(candidate.get("confidence", 0.0) or 0.0)
+                else:
+                    text, score = candidate
+                    text, score = str(text or ""), float(score or 0.0)
+                if text.strip():
+                    alternatives.append({"text": text, "confidence": max(0.0, min(1.0, score))})
+            except (TypeError, ValueError, OverflowError):
+                continue
+        if alternatives:
+            block.metadata["ocr_alternatives"] = alternatives
+        result.append(block)
+    return result
+
+
 # ── 主入口 ────────────────────────────────────────────────────────────────────
 
 def run(
@@ -535,6 +623,7 @@ def run(
 
     # ── 第一遍：OCR 所有页面 ─────────────────────────────────────────────────
     raw_lines_per_page: list[list[str]] = []
+    ocr_blocks_per_page: list[list[object]] = []
     cancelled = False
     ocr_progress = 0
     image_preparation_seconds = 0.0
@@ -553,6 +642,7 @@ def run(
             if verbose:
                 print(f"  [{i:3d}/{len(image_paths)}] 跳过 OCR（已标注为 {overrides.get(i)}）: {os.path.basename(path)}")
             raw_lines_per_page.append([])
+            ocr_blocks_per_page.append([])
         else:
             if verbose:
                 print(f"  [{i:3d}/{len(image_paths)}] OCR: {os.path.basename(path)}", end=" ")
@@ -580,6 +670,7 @@ def run(
             raw = ocr_result.full_text
             lines = raw.splitlines()
             raw_lines_per_page.append(lines)
+            ocr_blocks_per_page.append(list(getattr(ocr_result, "blocks", None) or []))
             if verbose:
                 print(f"→ {len(raw)} 字")
             ocr_progress += 1
@@ -701,9 +792,14 @@ def run(
 
         else:
             # 正文页（PARAGRAPH 类型 = 自动分类为正文）
-            new_blocks = lines_to_blocks(
-                filtered_lines, page_no, order_counter, ocr_mode=ocr_mode
+            new_blocks = _ocr_result_blocks(
+                ocr_blocks_per_page[i], filtered_lines, page_no, order_counter,
+                ocr_mode=ocr_mode, running_headers=running_headers,
             )
+            if new_blocks is None:
+                new_blocks = lines_to_blocks(
+                    filtered_lines, page_no, order_counter, ocr_mode=ocr_mode
+                )
 
             for b in new_blocks:
                 # 更新章节计数

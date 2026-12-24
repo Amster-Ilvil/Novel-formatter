@@ -85,7 +85,8 @@ def _source_fingerprint(pdf_path: str, dpi: int) -> str:
     stat = source.stat()
     payload = "|".join((
         str(_CACHE_VERSION), str(source), str(stat.st_size),
-        str(stat.st_mtime_ns), str(int(dpi)),
+        str(stat.st_mtime_ns), str(getattr(stat, "st_ctime_ns", 0) or 0),
+        str(getattr(stat, "st_ino", 0) or 0), str(int(dpi)),
     ))
     return hashlib.sha256(payload.encode("utf-8", errors="surrogatepass")).hexdigest()[:24]
 

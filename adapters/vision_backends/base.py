@@ -27,7 +27,8 @@ class OCRBlock:
     不伪造精度。"""
     text: str
     confidence: float = 1.0
-    bbox: Optional[tuple[float, float, float, float]] = None  # (x, y, w, h)，归一化坐标
+    # (x, y, w, h), normalized to the original page with an upper-left origin.
+    bbox: Optional[tuple[float, float, float, float]] = None
     language: str = ""
     candidates: list[tuple[str, float]] = field(default_factory=list)
     # Modern Vision (macOS 27 SDK+) can expose native reading-direction and
