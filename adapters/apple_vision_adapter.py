@@ -414,7 +414,7 @@ def _ocr_observation_value(observation, key: str, default=None):
 
 def _ocr_result_blocks(
     observations, filtered_lines: list[str], page_no: int, start_order: int,
-    *, ocr_mode: str, running_headers: set[str],
+    *, ocr_mode: str, running_headers: set[str], filter_running_headers: bool = True,
 ) -> list[Block] | None:
     """Preserve native OCR block geometry when its text aligns with page output.
 
@@ -427,7 +427,11 @@ def _ocr_result_blocks(
     aligned: list[tuple[str, object]] = []
     for observation in observations:
         raw = str(_ocr_observation_value(observation, "text", "") or "")
-        lines = filter_lines(normalize_lines(raw.splitlines(), ocr_mode), running_headers)
+        normalized = normalize_lines(raw.splitlines(), ocr_mode)
+        lines = (
+            filter_lines(normalized, running_headers)
+            if filter_running_headers else normalized
+        )
         aligned.extend((line, observation) for line in lines)
     if [line for line, _observation in aligned] != list(filtered_lines):
         return None
@@ -795,6 +799,7 @@ def run(
             new_blocks = _ocr_result_blocks(
                 ocr_blocks_per_page[i], filtered_lines, page_no, order_counter,
                 ocr_mode=ocr_mode, running_headers=running_headers,
+                filter_running_headers=filter_running_headers,
             )
             if new_blocks is None:
                 new_blocks = lines_to_blocks(

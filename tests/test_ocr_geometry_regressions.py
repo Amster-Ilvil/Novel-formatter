@@ -25,6 +25,7 @@ from adapters.column_ocr_adapter import (
     _should_assume_single_column_source, detect_vertical_columns,
 )
 from adapters.vision_backends.base import OCRBlock, OCRResult
+from adapters.apple_vision_adapter import _ocr_result_blocks
 from adapters.vision_backends.native_helper_backend import _map_bbox_from_vertical_preprocess
 from adapters.result_export import export_text_result
 from builder.epub_builder import build_epub
@@ -118,6 +119,21 @@ class OcrGeometryRegressions(unittest.TestCase):
         for actual, expected in zip(
             _map_bbox_from_vertical_preprocess((0.2, 0.2, 0.3, 0.1), None),
             (0.2, 0.7, 0.3, 0.1),
+        ):
+            self.assertAlmostEqual(actual, expected)
+
+    def test_unfiltered_numeric_observation_keeps_its_native_bbox(self):
+        blocks = _ocr_result_blocks(
+            [OCRBlock(text="123", confidence=0.88, bbox=(0.1, 0.8, 0.2, 0.05))],
+            ["123"], 1, 0, ocr_mode="ja_vertical", running_headers=set(),
+            filter_running_headers=False,
+        )
+        self.assertIsNotNone(blocks)
+        self.assertEqual(len(blocks), 1)
+        self.assertEqual(blocks[0].text, "123")
+        for actual, expected in zip(
+            (blocks[0].bbox.x, blocks[0].bbox.y, blocks[0].bbox.w, blocks[0].bbox.h),
+            (0.1, 0.8, 0.2, 0.05),
         ):
             self.assertAlmostEqual(actual, expected)
 
