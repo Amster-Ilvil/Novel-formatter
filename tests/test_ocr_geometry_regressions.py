@@ -213,7 +213,7 @@ class OcrGeometryRegressions(unittest.TestCase):
             ]
             self.assertEqual(len(predicted), 4)
             self.assertTrue(all(
-                _iou(actual, expected) >= 0.40
+                _iou(actual, expected) >= 0.50
                 for actual, expected in zip(predicted, metadata["expected_columns"])
             ))
         finally:

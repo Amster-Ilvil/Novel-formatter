@@ -2385,8 +2385,8 @@ def _merge_coherent_tilt_chains(
             / max(1, len(y_centers) - 1)
         )
         chain_is_column = (
-            len(run) >= 4
-            and len(components) >= 8
+            len(run) >= 3
+            and len(components) >= 12
             and max(y_centers) - min(y_centers) >= typical_width * 4
             and 0.08 <= abs(slope) <= 0.55
             and drift >= typical_width * 2.0
