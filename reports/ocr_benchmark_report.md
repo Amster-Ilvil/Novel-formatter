@@ -2,9 +2,9 @@
 
 ## Result
 
-The optimized detector eliminates synthetic tilted-layout false positives without reducing recall. Overall results changed from 9.74% to 0% false positives and from 0.782 to 0.821 mean matched IoU; recall and right-to-left order stayed at 100%, with no failed pages. Mean geometry/load time was 7.48 s before and 7.26 s after per 100-page run (trial ranges 7.14–7.94 s and 6.84–7.58 s), which overlap; this small timing difference does not establish a performance gain. This measures only geometry and image loading, not OCR model inference or end-to-end batch throughput.
+The optimized detector eliminates synthetic tilted-layout false positives without reducing recall. Overall results changed from 9.74% to 0% false positives and from 0.782 to 0.821 mean matched IoU; recall and right-to-left order stayed at 100%, with no failed pages. Mean geometry/load time was 7.48 s before and 6.87 s after per 100-page run (trial ranges 7.14–7.94 s and 6.46–7.59 s), which overlap; no speedup is claimed. This measures only geometry and image loading, not OCR model inference or end-to-end batch throughput.
 
-| Metric (mean of 3 runs) | `main` `777e19d` | Branch `a9a758c` |
+| Metric (mean of 3 runs) | `main` `777e19d` | Branch `9f66764` |
 | --- | ---: | ---: |
 | Pages per run | 100 | 100 |
 | Column recall | 100.00% | 100.00% |
@@ -12,8 +12,8 @@ The optimized detector eliminates synthetic tilted-layout false positives withou
 | Matched column IoU | 0.782 | 0.821 |
 | Right-to-left order | 100.00% | 100.00% |
 | Failed pages | 0 / 100 | 0 / 100 |
-| Geometry + image-load time | 7.48 s | 7.26 s |
-| Peak RSS | 158.51 MB | 158.80 MB |
+| Geometry + image-load time | 7.48 s | 6.87 s |
+| Peak RSS | 158.51 MB | 158.91 MB |
 
 False-positive rate is `(predicted columns − matched columns) / predicted columns`. A prediction matches a ground-truth column at IoU ≥ 0.25. All runs used the same deterministic 100-page generated suite, with 10 pages each for single, multi, sparse, partial, tilted, noise, thin-stroke, edge, crowded, and resolution scenarios. The suite is seeded from the repository's OCR self-test asset; no user pages, model weights, or credentials are included.
 
@@ -34,13 +34,13 @@ False-positive rate is `(predicted columns − matched columns) / predicted colu
 
 ## Cache and batch-path measurements
 
-The cache benchmark processes 454 synthetic crop keys per trial, three trials per revision. `main` measured 15.39 ms mean writes, 7.55 ms cold lookups, 6.47 ms warm lookups, and 66.96 MB peak RSS. The branch measured 22.09 ms, 10.03 ms, 9.45 ms, and 67.22 MB respectively; all 454 entries were found. These synthetic cache measurements do not establish a throughput improvement.
+The cache benchmark processes 454 synthetic crop keys per trial, three trials per revision. `main` measured 15.39 ms mean writes, 7.55 ms cold lookups, 6.47 ms warm lookups, and 66.96 MB peak RSS. Branch `9f66764` measured 14.58 ms, 7.70 ms, 6.47 ms, and 67.32 MB respectively; all 454 entries were found. These synthetic cache measurements do not establish a throughput improvement.
 
 The geometry benchmark measures image loading and column detection only. Neither cache nor geometry benchmark invokes an OCR model. Paddle batch failure recovery, bounded crop submission/cancellation, cache invalidation, and cancellation state are covered by unit tests, but no real model batch throughput or full-volume OCR memory benchmark was possible without the model runtimes and weights.
 
 ## Workflow checks and limits
 
-- `python -m unittest discover -s tests -p 'test_*.py'`: 26 tests pass, including 15° and left-tilted columns, tilted opening-span preservation, mixed per-column tilt, staggered/upright paired-column preservation, batch-failure isolation, bounded crop cancellation, PDF cache fingerprinting, checkpoint resume state, Apple Vision box retention, TXT Unicode export, and EPUB ZIP/content checks.
+- `python -m unittest discover -s tests -p 'test_*.py'`: 28 tests pass, including mild and 15° tilt, left-tilted column IoU ≥0.50, opening-span retention, upright wide-header filtering, mixed per-column tilt, staggered/upright paired-column preservation, batch-failure isolation, bounded crop cancellation, PDF cache fingerprinting, checkpoint resume state, Apple Vision box retention, TXT Unicode export, and EPUB ZIP/content checks.
 - TXT export preserved Japanese text exactly; EPUB generation produced a valid ZIP with XHTML content. EPUBCheck was unavailable, so this is not standards-validator acceptance.
 - Checkpoint persistence/resume and runtime cancellation were tested at the state/API level. PySide6 is absent, so GUI controls were not operated; no interactive GUI acceptance is claimed.
 - `fitz`, `python-docx`, and `epubcheck` are absent. PDF rasterization and DOCX export were not tested here.
