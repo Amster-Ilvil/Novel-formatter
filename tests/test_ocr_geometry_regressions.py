@@ -162,6 +162,25 @@ class OcrGeometryRegressions(unittest.TestCase):
                 finally:
                     page.close()
 
+    def test_mildly_tilted_body_opening_retains_column_iou(self):
+        page, metadata = make_page(4)
+        try:
+            columns = detect_vertical_columns(
+                page,
+                assume_single_column=_should_assume_single_column_source(page),
+            )
+            predicted = [
+                [column.left, column.top, column.right, column.bottom]
+                for column in columns
+            ]
+            self.assertEqual(len(predicted), 4)
+            self.assertTrue(all(
+                _iou(actual, expected) >= 0.80
+                for actual, expected in zip(predicted, metadata["expected_columns"])
+            ))
+        finally:
+            page.close()
+
     def test_mixed_column_tilt_keeps_each_physical_column_whole(self):
         page, metadata = make_page(4, tilt_by_column=(1.0, 1.5, 2.2, 2.9))
         try:
@@ -255,6 +274,7 @@ class OcrGeometryRegressions(unittest.TestCase):
 
     def test_short_header_in_wide_upright_columns_is_still_removed(self):
         header = (100, 250)
+        upright_components = []
         columns = [
             DetectedColumn(
                 left=100 + index * 250,
@@ -269,8 +289,18 @@ class OcrGeometryRegressions(unittest.TestCase):
             )
             for index in range(4)
         ]
+        for index in range(4):
+            x = 170 + index * 250
+            upright_components.extend(
+                _InkComponent(x, y, x + 18, y + 20, 300)
+                for y in range(120, 1081, 40)
+            )
         cleaned = _remove_running_margin_artifacts(
-            columns, page_width=1200, page_height=1280
+            columns,
+            page_width=1200,
+            page_height=1280,
+            tilt_components=upright_components,
+            component_scale=1.0,
         )
         self.assertEqual(len(cleaned), 4)
         for column in cleaned:

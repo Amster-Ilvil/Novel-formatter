@@ -1644,11 +1644,11 @@ def _remove_running_margin_artifacts(
         drift, correlation, slope = _component_tilt_metrics(components)
         drift_limit = max(
             2.0,
-            min(column.width, page_width * 0.055) * component_scale * 2.0,
+            min(column.width, page_width * 0.055) * component_scale * 0.35,
         )
         return (
-            0.08 <= abs(slope) <= 0.55
-            and correlation >= 0.90
+            0.025 <= abs(slope) <= 0.55
+            and correlation >= 0.50
             and drift >= drift_limit
         )
 
