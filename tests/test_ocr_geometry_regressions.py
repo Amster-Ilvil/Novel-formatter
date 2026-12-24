@@ -221,16 +221,50 @@ class OcrGeometryRegressions(unittest.TestCase):
 
     def test_tilted_body_opening_spans_survive_running_margin_cleanup(self):
         spans = ((447, 590), (623, 644), (681, 1141))
+        tilted_components = []
         columns = [
             DetectedColumn(
                 left=100 + index * 250,
                 top=428,
-                right=264 + index * 250,
+                right=320 + index * 250,
                 bottom=1160,
                 hard_left=100 + index * 250,
-                hard_right=264 + index * 250,
+                hard_right=320 + index * 250,
                 ink_score=500.0,
                 content_spans=spans,
+                estimated_chars=20,
+            )
+            for index in range(4)
+        ]
+        for index in range(4):
+            for row in range(20):
+                y = 450 + row * 35
+                x = 100 + index * 250 + round((y - 450) * 0.27)
+                tilted_components.append(_InkComponent(x, y, x + 24, y + 24, 300))
+        cleaned = _remove_running_margin_artifacts(
+            columns,
+            page_width=1200,
+            page_height=1280,
+            tilt_components=tilted_components,
+            component_scale=1.0,
+        )
+        self.assertEqual(len(cleaned), 4)
+        for column in cleaned:
+            self.assertEqual(column.top, 428)
+            self.assertIn((447, 590), column.content_spans)
+
+    def test_short_header_in_wide_upright_columns_is_still_removed(self):
+        header = (100, 250)
+        columns = [
+            DetectedColumn(
+                left=100 + index * 250,
+                top=80,
+                right=320 + index * 250,
+                bottom=1141,
+                hard_left=100 + index * 250,
+                hard_right=320 + index * 250,
+                ink_score=500.0,
+                content_spans=(header, (400, 1100)),
                 estimated_chars=20,
             )
             for index in range(4)
@@ -240,8 +274,7 @@ class OcrGeometryRegressions(unittest.TestCase):
         )
         self.assertEqual(len(cleaned), 4)
         for column in cleaned:
-            self.assertEqual(column.top, 428)
-            self.assertIn((447, 590), column.content_spans)
+            self.assertNotIn(header, column.content_spans)
 
     def test_native_helper_bbox_uses_upper_left_origin_with_and_without_preprocess(self):
         for actual, expected in zip(

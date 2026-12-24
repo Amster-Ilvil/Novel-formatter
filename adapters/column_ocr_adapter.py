@@ -1591,6 +1591,8 @@ def _remove_running_margin_artifacts(
     *,
     page_width: int,
     page_height: int,
+    tilt_components: Sequence[_InkComponent] = (),
+    component_scale: float = 1.0,
 ) -> list[DetectedColumn]:
     """Drop isolated header/page-number boxes and trim them from body columns.
 
@@ -1625,17 +1627,43 @@ def _remove_running_margin_artifacts(
     if len(body_candidates) < 4:
         return items
 
+    def has_coherent_tilt(column: DetectedColumn) -> bool:
+        if len(tilt_components) < 8 or component_scale <= 0:
+            return False
+        left = column.left * component_scale
+        right = column.right * component_scale
+        top = column.top * component_scale
+        bottom = column.bottom * component_scale
+        components = [
+            component for component in tilt_components
+            if left <= (component.left + component.right) * 0.5 < right
+            and top <= (component.top + component.bottom) * 0.5 < bottom
+        ]
+        if len(components) < 8:
+            return False
+        drift, correlation, slope = _component_tilt_metrics(components)
+        drift_limit = max(
+            2.0,
+            min(column.width, page_width * 0.055) * component_scale * 2.0,
+        )
+        return (
+            0.08 <= abs(slope) <= 0.55
+            and correlation >= 0.90
+            and drift >= drift_limit
+        )
+
+    tilted_columns = {id(column) for column in body_candidates if has_coherent_tilt(column)}
+
     def body_span(column: DetectedColumn) -> tuple[int, int]:
         spans = [span for span in column.content_spans if span[1] > span[0]]
         if not spans:
             return int(column.top), int(column.bottom)
-        # A skewed column's crop width includes its horizontal drift, not only
-        # glyph width. Cap the span threshold so the wider tilted envelope does
-        # not make a real opening body segment look like a short running header.
-        min_main_span = max(
-            page_height * 0.035,
-            min(max(1, column.width), page_width * 0.055) * 2.0,
-        )
+        min_main_width = column.width
+        if id(column) in tilted_columns:
+            # A coherent skew's crop width includes horizontal drift, not only
+            # glyph width; component evidence distinguishes it from a wide page header.
+            min_main_width = min(max(1, column.width), page_width * 0.055)
+        min_main_span = max(page_height * 0.035, max(1, min_main_width) * 2.0)
         substantial = [span for span in spans if (span[1] - span[0]) >= min_main_span]
         if substantial:
             # The earliest substantial span is normally the first real paragraph
@@ -4175,6 +4203,8 @@ def _detect_vertical_columns_components(
                     columns,
                     page_width=image.width,
                     page_height=image.height,
+                    tilt_components=components,
+                    component_scale=scale,
                 )
             columns = _recover_leading_punctuation_chain(
                 columns,
