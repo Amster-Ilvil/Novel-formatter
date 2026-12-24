@@ -36,6 +36,7 @@ from bisect import bisect_left, bisect_right
 from difflib import SequenceMatcher
 from dataclasses import dataclass, replace
 from pathlib import Path
+from statistics import median
 from typing import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
@@ -96,7 +97,7 @@ def _recognizer_viewport_mode(recognition_engine: str) -> str:
     mode = get_ocr_engine_profile(recognition_engine).viewport_mode
     return "compact" if mode in {"compact", "line", "short_block"} else "context"
 
-COLUMN_DETECTOR_VERSION = "component-geometry-v36-local-slot"
+COLUMN_DETECTOR_VERSION = "component-geometry-v38-coherent-tilt-chain"
 LEGACY_COLUMN_TRANSPORT_VERSION = "shared-geometry-model-transport-v5-isolated-scan-tail"
 CANONICAL_COLUMN_TRANSPORT_VERSION = "shared-geometry-model-transport-v9-local-slot"
 CANONICAL_SENTENCE_TRANSPORT_VERSION = "canonical-multicolumn-sentence-v53-role2+local-slot-v2"
@@ -1590,6 +1591,8 @@ def _remove_running_margin_artifacts(
     *,
     page_width: int,
     page_height: int,
+    tilt_components: Sequence[_InkComponent] = (),
+    component_scale: float = 1.0,
 ) -> list[DetectedColumn]:
     """Drop isolated header/page-number boxes and trim them from body columns.
 
@@ -1624,11 +1627,43 @@ def _remove_running_margin_artifacts(
     if len(body_candidates) < 4:
         return items
 
+    def has_coherent_tilt(column: DetectedColumn) -> bool:
+        if len(tilt_components) < 8 or component_scale <= 0:
+            return False
+        left = column.left * component_scale
+        right = column.right * component_scale
+        top = column.top * component_scale
+        bottom = column.bottom * component_scale
+        components = [
+            component for component in tilt_components
+            if left <= (component.left + component.right) * 0.5 < right
+            and top <= (component.top + component.bottom) * 0.5 < bottom
+        ]
+        if len(components) < 8:
+            return False
+        drift, correlation, slope = _component_tilt_metrics(components)
+        drift_limit = max(
+            2.0,
+            min(column.width, page_width * 0.055) * component_scale * 0.35,
+        )
+        return (
+            0.025 <= abs(slope) <= 0.55
+            and correlation >= 0.50
+            and drift >= drift_limit
+        )
+
+    tilted_columns = {id(column) for column in body_candidates if has_coherent_tilt(column)}
+
     def body_span(column: DetectedColumn) -> tuple[int, int]:
         spans = [span for span in column.content_spans if span[1] > span[0]]
         if not spans:
             return int(column.top), int(column.bottom)
-        min_main_span = max(page_height * 0.035, max(1, column.width) * 2.0)
+        min_main_width = column.width
+        if id(column) in tilted_columns:
+            # A coherent skew's crop width includes horizontal drift, not only
+            # glyph width; component evidence distinguishes it from a wide page header.
+            min_main_width = min(max(1, column.width), page_width * 0.055)
+        min_main_span = max(page_height * 0.035, max(1, min_main_width) * 2.0)
         substantial = [span for span in spans if (span[1] - span[0]) >= min_main_span]
         if substantial:
             # The earliest substantial span is normally the first real paragraph
@@ -2303,6 +2338,182 @@ def _refresh_component_cluster_stats(cluster: dict) -> None:
     cluster["median_area"] = _percentile([item.area for item in items], 0.50)
 
 
+def _component_tilt_metrics(components: Sequence[_InkComponent]) -> tuple[float, float, float]:
+    if len(components) < 4:
+        return 0.0, 0.0, 0.0
+    xs = [float(item.center_x) for item in components]
+    ys = [float(item.center_y) for item in components]
+    mean_x = sum(xs) / len(xs)
+    mean_y = sum(ys) / len(ys)
+    variance_x = sum((value - mean_x) ** 2 for value in xs)
+    variance_y = sum((value - mean_y) ** 2 for value in ys)
+    if variance_x <= 0 or variance_y <= 0:
+        return 0.0, 0.0, 0.0
+    covariance = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys))
+    slope = covariance / variance_y
+    correlation = covariance / math.sqrt(variance_x * variance_y)
+    drift = abs(slope) * (max(ys) - min(ys))
+    return drift, abs(correlation), slope
+
+
+def _merge_coherent_tilt_chains(
+    clusters: Sequence[dict], typical_width: float, close_limit: float,
+) -> tuple[list[dict], bool]:
+    ordered = sorted(clusters, key=lambda item: float(item["center"]))
+    runs: list[list[dict]] = []
+    current: list[dict] = []
+    for cluster in ordered:
+        if current and float(cluster["center"]) - float(current[-1]["center"]) > close_limit:
+            runs.append(current)
+            current = []
+        current.append(cluster)
+    if current:
+        runs.append(current)
+
+    result: list[dict] = []
+    merged_any = False
+    for run in runs:
+        components = [item for cluster in run for item in cluster["components"]]
+        drift, correlation, slope = _component_tilt_metrics(components)
+        y_centers = [
+            sum(item.center_y for item in cluster["components"]) / len(cluster["components"])
+            for cluster in run
+        ]
+        slope_sign = 1.0 if slope > 0 else -1.0
+        monotonic = (
+            sum((right - left) * slope_sign > 0 for left, right in zip(y_centers, y_centers[1:]))
+            / max(1, len(y_centers) - 1)
+        )
+        chain_is_column = (
+            len(run) >= 3
+            and len(components) >= 12
+            and max(y_centers) - min(y_centers) >= typical_width * 4
+            and 0.08 <= abs(slope) <= 0.55
+            and drift >= typical_width * 2.0
+            and correlation >= 0.90
+            and monotonic >= 0.80
+        )
+        if not chain_is_column:
+            result.extend(run)
+            continue
+        weights = [max(1.0, float(cluster.get("weight", 1.0))) for cluster in run]
+        weight = sum(weights)
+        center = sum(float(cluster["center"]) * weight for cluster, weight in zip(run, weights)) / weight
+        merged = {"components": components, "center": center, "weight": weight, "tilt_rejoined": True}
+        _refresh_component_cluster_stats(merged)
+        result.append(merged)
+        merged_any = True
+    return result, merged_any
+
+
+def _merge_tilted_component_clusters(
+    clusters: Sequence[dict], typical_width: float,
+) -> list[dict]:
+    """Merge repeated, vertically-overlapping x-fragments before Ruby analysis.
+
+    A coherent skew can leave short tails or vertically split fragments beside a
+    physical column. Rejoin repeated small-gap pairs only with fragment-like
+    support or a consistent x/y tilt; neighboring body columns stay separate.
+    """
+    ordered = sorted(clusters, key=lambda item: float(item["center"]))
+    if len(ordered) < 4:
+        return ordered
+    centers = [float(item["center"]) for item in ordered]
+    gaps = [right - left for left, right in zip(centers, centers[1:])]
+    largest_gaps = sorted(gaps, reverse=True)[:max(1, math.ceil(len(gaps) / 5))]
+    reference_pitch = float(median(largest_gaps))
+    typical_cluster_width = float(median(
+        max(1, max(c.right for c in item["components"]) - min(c.left for c in item["components"]))
+        for item in ordered
+    ))
+    close_limit = min(typical_cluster_width * 1.45, reference_pitch * 0.30)
+    if close_limit <= 0:
+        return ordered
+
+    chain_merged, merged_chain = _merge_coherent_tilt_chains(
+        ordered, typical_width, close_limit
+    )
+    if merged_chain:
+        return _merge_tilted_component_clusters(chain_merged, typical_width)
+
+    candidate_edges = []
+    for index, (left, right, gap) in enumerate(zip(ordered, ordered[1:], gaps)):
+        overlap = max(0, min(int(left["bottom"]), int(right["bottom"])) - max(int(left["top"]), int(right["top"])))
+        left_span = max(1, int(left["bottom"]) - int(left["top"]))
+        right_span = max(1, int(right["bottom"]) - int(right["top"]))
+        overlap_ratio = overlap / min(left_span, right_span)
+        left_count = max(1, int(left.get("count", len(left["components"]))))
+        right_count = max(1, int(right.get("count", len(right["components"]))))
+        fragment_like = (
+            min(left_span, right_span) / max(left_span, right_span) <= 0.35
+            and min(left_count, right_count) / max(left_count, right_count) <= 0.35
+        )
+        combined_drift, combined_correlation, _combined_slope = _component_tilt_metrics(
+            left["components"] + right["components"]
+        )
+        left_drift, left_correlation, left_slope = _component_tilt_metrics(left["components"])
+        right_drift, right_correlation, right_slope = _component_tilt_metrics(right["components"])
+        left_mean_y = sum(item.center_y for item in left["components"]) / len(left["components"])
+        right_mean_y = sum(item.center_y for item in right["components"]) / len(right["components"])
+        mean_y_delta = abs(right_mean_y - left_mean_y)
+        pair_slope = gap / mean_y_delta if mean_y_delta > 0 else float("inf")
+        split_tilt_like = (
+            0.10 <= overlap_ratio < 0.75
+            and min(left_drift, right_drift) >= typical_width * 0.15
+            and min(left_correlation, right_correlation) >= 0.25
+            and combined_drift >= typical_width * 0.85
+            and combined_correlation >= 0.70
+            and pair_slope <= max(0.25, 2.0 * max(abs(left_slope), abs(right_slope)))
+        )
+        union_width = max(
+            max(c.right for c in left["components"]),
+            max(c.right for c in right["components"]),
+        ) - min(
+            min(c.left for c in left["components"]),
+            min(c.left for c in right["components"]),
+        )
+        if (
+            gap <= close_limit
+            and min(left_span, right_span) >= typical_width * 1.3
+            and ((overlap_ratio >= 0.75 and fragment_like) or split_tilt_like)
+            and union_width <= typical_cluster_width * 2.7
+        ):
+            candidate_edges.append(index)
+
+    if len(candidate_edges) < 2:
+        return ordered
+    close_gaps = [gaps[index] for index in candidate_edges]
+    edge_set = set(candidate_edges)
+    wide_gaps = [gap for index, gap in enumerate(gaps) if index not in edge_set]
+    if not wide_gaps or median(wide_gaps) < max(1.0, median(close_gaps) * 2.5):
+        return ordered
+
+    groups: list[list[dict]] = []
+    index = 0
+    while index < len(ordered):
+        group = [ordered[index]]
+        while index < len(ordered) - 1 and index in edge_set:
+            index += 1
+            group.append(ordered[index])
+        groups.append(group)
+        index += 1
+    if sum(len(group) > 1 for group in groups) < 2:
+        return ordered
+
+    result = []
+    for group in groups:
+        if len(group) == 1:
+            result.append(group[0])
+            continue
+        components = [component for item in group for component in item["components"]]
+        weight = sum(float(item.get("weight", 1.0)) for item in group)
+        center = sum(float(item["center"]) * float(item.get("weight", 1.0)) for item in group) / max(1.0, weight)
+        merged = {"components": components, "center": center, "weight": weight, "tilt_rejoined": True}
+        _refresh_component_cluster_stats(merged)
+        result.append(merged)
+    return result
+
+
 def _component_grid_phase(clusters: Sequence[dict], pitch: float) -> tuple[float | None, int]:
     """Find the dominant physical-column phase without any pixel projection."""
     if pitch <= 0 or len(clusters) < 3:
@@ -2499,7 +2710,9 @@ def _cluster_component_columns(
             previous["components"].extend(cluster["components"])
         else:
             merged.append(cluster)
-    clusters = merged
+    for cluster in merged:
+        _refresh_component_cluster_stats(cluster)
+    clusters = _merge_tilted_component_clusters(merged, typical_width)
     for cluster in clusters:
         _refresh_component_cluster_stats(cluster)
 
@@ -3134,6 +3347,12 @@ def _component_full_glyph_bounds(
         slot_width * 0.47,
         max(provisional_half * 1.34, typical_height * 0.72),
     )
+    if force_full_envelope and body_components:
+        tilted_half_envelope = max(abs(component.center_x - center) for component in body_components)
+        candidate_radius = min(
+            slot_width * 0.47,
+            max(candidate_radius, tilted_half_envelope + typical_width * 0.50),
+        )
     nearby = [
         component
         for component in components
@@ -3695,7 +3914,11 @@ def _detect_vertical_columns_components(
                 # components centred on this physical column establish its body
                 # strip; recovered short columns still retain their tiny marks.
                 centre_tolerance = max(2.0, typical_width * 0.70)
-                if bool(cluster.get("assumed_single_column") or cluster.get("detached_title_candidate")):
+                if bool(
+                    cluster.get("assumed_single_column")
+                    or cluster.get("detached_title_candidate")
+                    or cluster.get("tilt_rejoined")
+                ):
                     # The source is already one physical column.  Its printed
                     # glyphs can fragment into several x-bands (radicals, kana
                     # side strokes, punctuation), so do not re-apply the normal
@@ -3720,6 +3943,7 @@ def _detect_vertical_columns_components(
                     force_full_envelope=bool(
                         cluster.get("recovered_short")
                         or cluster.get("restored_edge")
+                        or cluster.get("tilt_rejoined")
                         or cluster.get("assumed_single_column")
                         or cluster.get("detached_title_candidate")
                     ),
@@ -3979,6 +4203,8 @@ def _detect_vertical_columns_components(
                     columns,
                     page_width=image.width,
                     page_height=image.height,
+                    tilt_components=components,
+                    component_scale=scale,
                 )
             columns = _recover_leading_punctuation_chain(
                 columns,
@@ -4378,7 +4604,9 @@ def detect_vertical_columns(
                         hard_left=x,hard_right=r,ink_score=float((gray[y:b,x:r]<128).sum()),
                         content_spans=((y,b),),estimated_chars=max(1,round((b-y)/max(1,(r-x)*1.06))),
                         full_height_slot=True))
-                return _finalize_short_geometry(gray, sorted(kept,key=lambda c:(-(c.left+c.right),c.top)))
+                return _finalize_short_geometry(
+                    gray, sorted(kept, key=lambda c: (-(c.left + c.right), c.top))
+                )
             if not fixed_region_rect and reason == "insufficient_tracks":
                 from core.native_banded_track_recovery import propose
                 tracks = propose(gray, len(columns) if failure is None else 0, max_columns)

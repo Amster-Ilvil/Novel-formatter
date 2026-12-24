@@ -1,0 +1,65 @@
+{
+  "schema": "novel_formatter.synthetic_ocr_cache_benchmark.v1",
+  "created_at_utc": "2026-12-24T15:07:32.817509+00:00",
+  "source_revision": "9f667644a41b4d742e6c664407b69bd3e98dffa7",
+  "platform": "Linux-6.8.0-1060-aws-x86_64-with-glibc2.35",
+  "fixture_source": "bundled Japanese OCR self-test strip; deterministic synthetic crops; no private pages or model weights",
+  "scope": "SQLite OCR segment cache only; synthetic successful outputs; no external OCR model inference",
+  "requested_pages_per_trial": 100,
+  "repeats": 3,
+  "trials": [
+    {
+      "pages": 100,
+      "entries": 454,
+      "cold_misses": 454,
+      "cold_unexpected_hits": 0,
+      "cache_write_method": "save",
+      "cache_write_seconds": 0.015078737000294495,
+      "cold_lookup_seconds": 0.008374007999918831,
+      "warm_lookup_seconds": 0.006448627000281704,
+      "warm_hits": 454,
+      "warm_misses": 0,
+      "sqlite_bytes": 4096,
+      "peak_rss_mb": 67.32421875,
+      "trial": 1
+    },
+    {
+      "pages": 100,
+      "entries": 454,
+      "cold_misses": 454,
+      "cold_unexpected_hits": 0,
+      "cache_write_method": "save",
+      "cache_write_seconds": 0.013797595000141882,
+      "cold_lookup_seconds": 0.00813250400005927,
+      "warm_lookup_seconds": 0.0059688949995688745,
+      "warm_hits": 454,
+      "warm_misses": 0,
+      "sqlite_bytes": 4096,
+      "peak_rss_mb": 67.32421875,
+      "trial": 2
+    },
+    {
+      "pages": 100,
+      "entries": 454,
+      "cold_misses": 454,
+      "cold_unexpected_hits": 0,
+      "cache_write_method": "save",
+      "cache_write_seconds": 0.01486236100026872,
+      "cold_lookup_seconds": 0.006600048999644059,
+      "warm_lookup_seconds": 0.0070053859999461565,
+      "warm_hits": 454,
+      "warm_misses": 0,
+      "sqlite_bytes": 4096,
+      "peak_rss_mb": 67.32421875,
+      "trial": 3
+    }
+  ],
+  "summary": {
+    "mean_cache_write_seconds": 0.014579564333568365,
+    "mean_cold_lookup_seconds": 0.007702186999874054,
+    "mean_warm_lookup_seconds": 0.006474302666598912,
+    "mean_peak_rss_mb": 67.32421875,
+    "entries_per_trial": 454,
+    "cache_results_complete": true
+  }
+}

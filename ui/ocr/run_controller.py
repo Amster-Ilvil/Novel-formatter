@@ -390,6 +390,8 @@ def _run_ocr_impl(
                 # whenever any physical-column path can be used.
                 if engine_id == "gemini_ocr" or multi_role_enabled or self._column_split_check.isChecked():
                     files.append(source_root / "adapters" / "column_ocr_adapter.py")
+                if engine_id == "hayai_ocr":
+                    files.append(source_root / "adapters" / "vertical_crop_segments.py")
                 adapter_impl = project_manager.implementation_fingerprint(files)
                 engine_impl[str(engine_id)] = f"{shared_ocr_impl}:{adapter_impl}"
             pipeline_signature = project_manager.make_stage_cache_key(

@@ -660,14 +660,14 @@ def _prepare_vertical_column_image(image_path: str, mode: str) -> tuple[str, dic
 def _map_bbox_from_vertical_preprocess(
     bbox: tuple[float, float, float, float], transform: dict | None,
 ) -> tuple[float, float, float, float]:
-    """Map a Vision lower-left normalized box from preprocessed image to original.
+    """Map a Vision lower-left normalized box to original upper-left coordinates.
 
     New preprocessors serialize ``to_original_affine``.  Legacy crop/rotation
     fields remain supported so old cached metadata and tests keep working.
     """
-    if not transform or transform.get("rotation") != "left":
-        return bbox
     x, y, w, h = (float(value) for value in bbox)
+    if not transform or transform.get("rotation") != "left":
+        return x, 1.0 - y - h, w, h
     original_w = float(transform["original_width"])
     original_h = float(transform["original_height"])
     crop_w = float(transform["crop_width"])

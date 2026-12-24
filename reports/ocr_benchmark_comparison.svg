@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="520" viewBox="0 0 1000 520">
+<rect width="1000" height="520" fill="#ffffff"/>
+<text x="500.0" y="35.0" text-anchor="middle" font-family="Arial, sans-serif" font-size="21" fill="#243244" >Synthetic OCR geometry: main baseline vs optimized branch</text>
+<text x="500.0" y="57.0" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#243244" >Each scenario: 10 pages per 100-page run; three independent runs</text>
+<text x="247.5" y="82.0" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#243244" >False-positive rate by scenario</text>
+<line x1="90" y1="125" x2="90" y2="390" stroke="#526174"/>
+<line x1="90" y1="390" x2="450" y2="390" stroke="#526174"/>
+<line x1="90" y1="390.0" x2="450" y2="390.0" stroke="#e3e8ee"/>
+<text x="81.0" y="394.0" text-anchor="end" font-family="Arial, sans-serif" font-size="11" fill="#243244" >0%</text>
+<line x1="90" y1="337.0" x2="450" y2="337.0" stroke="#e3e8ee"/>
+<text x="81.0" y="341.0" text-anchor="end" font-family="Arial, sans-serif" font-size="11" fill="#243244" >10%</text>
+<line x1="90" y1="284.0" x2="450" y2="284.0" stroke="#e3e8ee"/>
+<text x="81.0" y="288.0" text-anchor="end" font-family="Arial, sans-serif" font-size="11" fill="#243244" >20%</text>
+<line x1="90" y1="231.0" x2="450" y2="231.0" stroke="#e3e8ee"/>
+<text x="81.0" y="235.0" text-anchor="end" font-family="Arial, sans-serif" font-size="11" fill="#243244" >30%</text>
+<line x1="90" y1="178.0" x2="450" y2="178.0" stroke="#e3e8ee"/>
+<text x="81.0" y="182.0" text-anchor="end" font-family="Arial, sans-serif" font-size="11" fill="#243244" >40%</text>
+<line x1="90" y1="125.0" x2="450" y2="125.0" stroke="#e3e8ee"/>
+<text x="81.0" y="129.0" text-anchor="end" font-family="Arial, sans-serif" font-size="11" fill="#243244" >50%</text>
+<rect x="98.3" y="390.0" width="9.7" height="0.0" fill="#c87842"/>
+<rect x="108.0" y="390.0" width="9.7" height="0.0" fill="#3478b8"/>
+<text x="108.0" y="405" text-anchor="end" transform="rotate(-42 108.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">crowded</text>
+<rect x="134.3" y="390.0" width="9.7" height="0.0" fill="#c87842"/>
+<rect x="144.0" y="390.0" width="9.7" height="0.0" fill="#3478b8"/>
+<text x="144.0" y="405" text-anchor="end" transform="rotate(-42 144.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">edge</text>
+<rect x="170.3" y="390.0" width="9.7" height="0.0" fill="#c87842"/>
+<rect x="180.0" y="390.0" width="9.7" height="0.0" fill="#3478b8"/>
+<text x="180.0" y="405" text-anchor="end" transform="rotate(-42 180.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">multi</text>
+<rect x="206.3" y="390.0" width="9.7" height="0.0" fill="#c87842"/>
+<rect x="216.0" y="390.0" width="9.7" height="0.0" fill="#3478b8"/>
+<text x="216.0" y="405" text-anchor="end" transform="rotate(-42 216.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">noise</text>
+<rect x="242.3" y="390.0" width="9.7" height="0.0" fill="#c87842"/>
+<rect x="252.0" y="390.0" width="9.7" height="0.0" fill="#3478b8"/>
+<text x="252.0" y="405" text-anchor="end" transform="rotate(-42 252.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">partial</text>
+<rect x="278.3" y="390.0" width="9.7" height="0.0" fill="#c87842"/>
+<rect x="288.0" y="390.0" width="9.7" height="0.0" fill="#3478b8"/>
+<text x="288.0" y="405" text-anchor="end" transform="rotate(-42 288.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">resolution</text>
+<rect x="314.3" y="390.0" width="9.7" height="0.0" fill="#c87842"/>
+<rect x="324.0" y="390.0" width="9.7" height="0.0" fill="#3478b8"/>
+<text x="324.0" y="405" text-anchor="end" transform="rotate(-42 324.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">single</text>
+<rect x="350.3" y="390.0" width="9.7" height="0.0" fill="#c87842"/>
+<rect x="360.0" y="390.0" width="9.7" height="0.0" fill="#3478b8"/>
+<text x="360.0" y="405" text-anchor="end" transform="rotate(-42 360.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">sparse</text>
+<rect x="386.3" y="390.0" width="9.7" height="0.0" fill="#c87842"/>
+<rect x="396.0" y="390.0" width="9.7" height="0.0" fill="#3478b8"/>
+<text x="396.0" y="405" text-anchor="end" transform="rotate(-42 396.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">thin</text>
+<rect x="422.3" y="125.0" width="9.7" height="265.0" fill="#c87842"/>
+<rect x="432.0" y="390.0" width="9.7" height="0.0" fill="#3478b8"/>
+<text x="432.0" y="405" text-anchor="end" transform="rotate(-42 432.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">tilted</text>
+<text x="742.5" y="82.0" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#243244" >Matched column IoU by scenario</text>
+<line x1="585" y1="125" x2="585" y2="390" stroke="#526174"/>
+<line x1="585" y1="390" x2="945" y2="390" stroke="#526174"/>
+<line x1="585" y1="390.0" x2="945" y2="390.0" stroke="#e3e8ee"/>
+<text x="576.0" y="394.0" text-anchor="end" font-family="Arial, sans-serif" font-size="11" fill="#243244" >0%</text>
+<line x1="585" y1="337.0" x2="945" y2="337.0" stroke="#e3e8ee"/>
+<text x="576.0" y="341.0" text-anchor="end" font-family="Arial, sans-serif" font-size="11" fill="#243244" >20%</text>
+<line x1="585" y1="284.0" x2="945" y2="284.0" stroke="#e3e8ee"/>
+<text x="576.0" y="288.0" text-anchor="end" font-family="Arial, sans-serif" font-size="11" fill="#243244" >40%</text>
+<line x1="585" y1="231.0" x2="945" y2="231.0" stroke="#e3e8ee"/>
+<text x="576.0" y="235.0" text-anchor="end" font-family="Arial, sans-serif" font-size="11" fill="#243244" >60%</text>
+<line x1="585" y1="178.0" x2="945" y2="178.0" stroke="#e3e8ee"/>
+<text x="576.0" y="182.0" text-anchor="end" font-family="Arial, sans-serif" font-size="11" fill="#243244" >80%</text>
+<line x1="585" y1="125.0" x2="945" y2="125.0" stroke="#e3e8ee"/>
+<text x="576.0" y="129.0" text-anchor="end" font-family="Arial, sans-serif" font-size="11" fill="#243244" >100%</text>
+<rect x="593.3" y="152.4" width="9.7" height="237.6" fill="#c87842"/>
+<rect x="603.0" y="152.4" width="9.7" height="237.6" fill="#3478b8"/>
+<text x="603.0" y="405" text-anchor="end" transform="rotate(-42 603.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">crowded</text>
+<rect x="629.3" y="145.7" width="9.7" height="244.3" fill="#c87842"/>
+<rect x="639.0" y="145.7" width="9.7" height="244.3" fill="#3478b8"/>
+<text x="639.0" y="405" text-anchor="end" transform="rotate(-42 639.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">edge</text>
+<rect x="665.3" y="152.7" width="9.7" height="237.3" fill="#c87842"/>
+<rect x="675.0" y="152.7" width="9.7" height="237.3" fill="#3478b8"/>
+<text x="675.0" y="405" text-anchor="end" transform="rotate(-42 675.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">multi</text>
+<rect x="701.3" y="179.2" width="9.7" height="210.8" fill="#c87842"/>
+<rect x="711.0" y="179.2" width="9.7" height="210.8" fill="#3478b8"/>
+<text x="711.0" y="405" text-anchor="end" transform="rotate(-42 711.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">noise</text>
+<rect x="737.3" y="182.6" width="9.7" height="207.4" fill="#c87842"/>
+<rect x="747.0" y="182.6" width="9.7" height="207.4" fill="#3478b8"/>
+<text x="747.0" y="405" text-anchor="end" transform="rotate(-42 747.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">partial</text>
+<rect x="773.3" y="173.5" width="9.7" height="216.5" fill="#c87842"/>
+<rect x="783.0" y="173.5" width="9.7" height="216.5" fill="#3478b8"/>
+<text x="783.0" y="405" text-anchor="end" transform="rotate(-42 783.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">resolution</text>
+<rect x="809.3" y="171.7" width="9.7" height="218.3" fill="#c87842"/>
+<rect x="819.0" y="171.7" width="9.7" height="218.3" fill="#3478b8"/>
+<text x="819.0" y="405" text-anchor="end" transform="rotate(-42 819.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">single</text>
+<rect x="845.3" y="202.7" width="9.7" height="187.3" fill="#c87842"/>
+<rect x="855.0" y="202.7" width="9.7" height="187.3" fill="#3478b8"/>
+<text x="855.0" y="405" text-anchor="end" transform="rotate(-42 855.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">sparse</text>
+<rect x="881.3" y="192.8" width="9.7" height="197.2" fill="#c87842"/>
+<rect x="891.0" y="192.8" width="9.7" height="197.2" fill="#3478b8"/>
+<text x="891.0" y="405" text-anchor="end" transform="rotate(-42 891.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">thin</text>
+<rect x="917.3" y="264.3" width="9.7" height="125.7" fill="#c87842"/>
+<rect x="927.0" y="167.5" width="9.7" height="222.5" fill="#3478b8"/>
+<text x="927.0" y="405" text-anchor="end" transform="rotate(-42 927.0 405)" font-family="Arial, sans-serif" font-size="10" fill="#243244">tilted</text>
+<rect x="372" y="475" width="13" height="13" fill="#c87842"/>
+<text x="392.0" y="486.0" text-anchor="start" font-family="Arial, sans-serif" font-size="12" fill="#243244" >main baseline</text>
+<rect x="530" y="475" width="13" height="13" fill="#3478b8"/>
+<text x="550.0" y="486.0" text-anchor="start" font-family="Arial, sans-serif" font-size="12" fill="#243244" >optimized</text>
+<text x="500.0" y="512.0" text-anchor="middle" font-family="Arial, sans-serif" font-size="11" fill="#243244" >Synthetic layouts only; no external OCR model inference.</text>
+</svg>
