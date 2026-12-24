@@ -1,7 +1,7 @@
 {
   "schema": "novel_formatter.synthetic_ocr_geometry_benchmark.v1",
-  "created_at_utc": "2026-12-24T14:22:10.671959+00:00",
-  "source_revision": "52996f0a2fa8de5f8d6474388a8e880c1621e676",
+  "created_at_utc": "2026-12-24T14:30:35.628897+00:00",
+  "source_revision": "610dff033ed23a7c5e54a0ac305b6e6b239a6ffa",
   "platform": "Linux-6.8.0-1060-aws-x86_64-with-glibc2.35",
   "python": "3.10.12",
   "fixture_source": "assets/screenai/selftest_ja_vertical.png; generated layouts only; no private pages or model weights",
@@ -11,8 +11,8 @@
   "trials": [
     {
       "pages": 100,
-      "elapsed_seconds": 6.473885939000411,
-      "peak_rss_mb": 158.921875,
+      "elapsed_seconds": 10.46208151899964,
+      "peak_rss_mb": 158.8046875,
       "failures": 0,
       "failure_rate": 0.0,
       "metrics": {
@@ -24,7 +24,7 @@
         "mean_matched_iou": 0.8020086493882229,
         "right_to_left_order_rate": 1.0,
         "failures": 0,
-        "elapsed_seconds": 6.473551708999821
+        "elapsed_seconds": 10.461661979999462
       },
       "by_scenario": {
         "crowded": {
@@ -36,7 +36,7 @@
           "mean_matched_iou": 0.8965062111801244,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.2314974970008734
+          "elapsed_seconds": 0.39141083499998786
         },
         "edge": {
           "pages": 10,
@@ -47,7 +47,7 @@
           "mean_matched_iou": 0.9220708910599621,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.777099028999146
+          "elapsed_seconds": 1.2710950970003978
         },
         "multi": {
           "pages": 10,
@@ -58,7 +58,7 @@
           "mean_matched_iou": 0.8955792031287461,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.8855368119998275
+          "elapsed_seconds": 1.3259521859995402
         },
         "noise": {
           "pages": 10,
@@ -69,7 +69,7 @@
           "mean_matched_iou": 0.7955433795443181,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.8602284040007362
+          "elapsed_seconds": 1.5551197240001784
         },
         "partial": {
           "pages": 10,
@@ -80,7 +80,7 @@
           "mean_matched_iou": 0.782704108411216,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.7644156329997713
+          "elapsed_seconds": 1.163142253999922
         },
         "resolution": {
           "pages": 10,
@@ -91,7 +91,7 @@
           "mean_matched_iou": 0.8169017457691546,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.819619557999431
+          "elapsed_seconds": 1.3335714249997181
         },
         "single": {
           "pages": 10,
@@ -102,7 +102,7 @@
           "mean_matched_iou": 0.8236325385694252,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.30638272200076244
+          "elapsed_seconds": 0.44634433800001716
         },
         "sparse": {
           "pages": 10,
@@ -113,7 +113,7 @@
           "mean_matched_iou": 0.7069090415496067,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.7804801369998131
+          "elapsed_seconds": 1.1988287330004823
         },
         "thin": {
           "pages": 10,
@@ -124,7 +124,7 @@
           "mean_matched_iou": 0.7442425098381599,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.20519349699998202
+          "elapsed_seconds": 0.36839996899971084
         },
         "tilted": {
           "pages": 10,
@@ -135,7 +135,7 @@
           "mean_matched_iou": 0.6629495562250948,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.8430984199994782
+          "elapsed_seconds": 1.4077974189995075
         }
       },
       "page_results": [
@@ -150,7 +150,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.14304677000018273,
+          "elapsed_seconds": 0.17354735099979735,
           "error": "",
           "predicted_boxes": [
             [
@@ -172,7 +172,7 @@
           "mean_iou": 0.8867554163110977,
           "iou_sum": 4.433777081555488,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09609609200015257,
+          "elapsed_seconds": 0.11369951300002867,
           "error": "",
           "predicted_boxes": [
             [
@@ -218,7 +218,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 3.451783580815839,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07915024900012213,
+          "elapsed_seconds": 0.13982833800037042,
           "error": "",
           "predicted_boxes": [
             [
@@ -258,7 +258,7 @@
           "mean_iou": 0.7808602697887503,
           "iou_sum": 3.1234410791550014,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0728109259998746,
+          "elapsed_seconds": 0.1644847600000503,
           "error": "",
           "predicted_boxes": [
             [
@@ -298,7 +298,7 @@
           "mean_iou": 0.6620285628909652,
           "iou_sum": 2.648114251563861,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07742808200009677,
+          "elapsed_seconds": 0.12488287999985914,
           "error": "",
           "predicted_boxes": [
             [
@@ -338,7 +338,7 @@
           "mean_iou": 0.8222005184933281,
           "iou_sum": 3.2888020739733124,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08026337000001149,
+          "elapsed_seconds": 0.10776691199998822,
           "error": "",
           "predicted_boxes": [
             [
@@ -378,7 +378,7 @@
           "mean_iou": 0.6829191569675999,
           "iou_sum": 2.7316766278703994,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.01900503100023343,
+          "elapsed_seconds": 0.028409847999682825,
           "error": "",
           "predicted_boxes": [
             [
@@ -418,7 +418,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07260196800007179,
+          "elapsed_seconds": 0.08474621300001672,
           "error": "",
           "predicted_boxes": [
             [
@@ -446,7 +446,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02248150600007648,
+          "elapsed_seconds": 0.02681102499991539,
           "error": "",
           "predicted_boxes": [
             [
@@ -498,7 +498,7 @@
           "mean_iou": 0.6294099281923197,
           "iou_sum": 2.5176397127692787,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.01263713700018343,
+          "elapsed_seconds": 0.016836315000091417,
           "error": "",
           "predicted_boxes": [
             [
@@ -538,7 +538,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.016184611999960907,
+          "elapsed_seconds": 0.018785382000260142,
           "error": "",
           "predicted_boxes": [
             [
@@ -560,7 +560,7 @@
           "mean_iou": 0.8885610988753143,
           "iou_sum": 5.331366593251886,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08091555700002573,
+          "elapsed_seconds": 0.1023858140001721,
           "error": "",
           "predicted_boxes": [
             [
@@ -612,7 +612,7 @@
           "mean_iou": 0.3532255065997397,
           "iou_sum": 1.7661275329986985,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07332690900011585,
+          "elapsed_seconds": 0.09652983500018308,
           "error": "",
           "predicted_boxes": [
             [
@@ -658,7 +658,7 @@
           "mean_iou": 0.7704564209991748,
           "iou_sum": 3.852282104995874,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07585679599969808,
+          "elapsed_seconds": 0.10293686600016372,
           "error": "",
           "predicted_boxes": [
             [
@@ -704,7 +704,7 @@
           "mean_iou": 0.6635497894061128,
           "iou_sum": 3.3177489470305637,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08470256299960965,
+          "elapsed_seconds": 0.10757344700004978,
           "error": "",
           "predicted_boxes": [
             [
@@ -750,7 +750,7 @@
           "mean_iou": 0.8572262471881785,
           "iou_sum": 4.286131235940892,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08560179599999174,
+          "elapsed_seconds": 0.11081745699993917,
           "error": "",
           "predicted_boxes": [
             [
@@ -796,7 +796,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 3.869875222816399,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.020405114999903162,
+          "elapsed_seconds": 0.021677750999970158,
           "error": "",
           "predicted_boxes": [
             [
@@ -842,7 +842,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07377405799979897,
+          "elapsed_seconds": 0.079431981000198,
           "error": "",
           "predicted_boxes": [
             [
@@ -870,7 +870,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.023517297000125836,
+          "elapsed_seconds": 0.02511212399986107,
           "error": "",
           "predicted_boxes": [
             [
@@ -922,7 +922,7 @@
           "mean_iou": 0.9038299008051244,
           "iou_sum": 4.519149504025622,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.04702151399987997,
+          "elapsed_seconds": 0.049629263000042556,
           "error": "",
           "predicted_boxes": [
             [
@@ -968,7 +968,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.01876836400015236,
+          "elapsed_seconds": 0.020695892999810894,
           "error": "",
           "predicted_boxes": [
             [
@@ -990,7 +990,7 @@
           "mean_iou": 0.8897226771828591,
           "iou_sum": 6.228058740280015,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0901093839997884,
+          "elapsed_seconds": 0.09685607499977777,
           "error": "",
           "predicted_boxes": [
             [
@@ -1048,7 +1048,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 5.177675371223758,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07615526299969133,
+          "elapsed_seconds": 0.08594356300000072,
           "error": "",
           "predicted_boxes": [
             [
@@ -1100,7 +1100,7 @@
           "mean_iou": 0.7945494822523311,
           "iou_sum": 4.767296893513987,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07358753700009402,
+          "elapsed_seconds": 0.10583122199977879,
           "error": "",
           "predicted_boxes": [
             [
@@ -1152,7 +1152,7 @@
           "mean_iou": 0.6632680226490283,
           "iou_sum": 3.9796081358941695,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08507695199978116,
+          "elapsed_seconds": 0.19806284100013727,
           "error": "",
           "predicted_boxes": [
             [
@@ -1204,7 +1204,7 @@
           "mean_iou": 0.7503621894161825,
           "iou_sum": 4.5021731364970945,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08628007300012541,
+          "elapsed_seconds": 0.2034428410001965,
           "error": "",
           "predicted_boxes": [
             [
@@ -1256,7 +1256,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 4.643850267379679,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.020742763000271225,
+          "elapsed_seconds": 0.036545985999964614,
           "error": "",
           "predicted_boxes": [
             [
@@ -1308,7 +1308,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07207257900017794,
+          "elapsed_seconds": 0.17977805200007424,
           "error": "",
           "predicted_boxes": [
             [
@@ -1336,7 +1336,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02282051100019089,
+          "elapsed_seconds": 0.06535738999991736,
           "error": "",
           "predicted_boxes": [
             [
@@ -1388,7 +1388,7 @@
           "mean_iou": 0.8885610988753143,
           "iou_sum": 5.331366593251886,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08377295299987964,
+          "elapsed_seconds": 0.16584100499994747,
           "error": "",
           "predicted_boxes": [
             [
@@ -1440,7 +1440,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.017008981000344647,
+          "elapsed_seconds": 0.0554014150002331,
           "error": "",
           "predicted_boxes": [
             [
@@ -1462,7 +1462,7 @@
           "mean_iou": 0.8907060314970515,
           "iou_sum": 7.125648251976413,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08610658800034798,
+          "elapsed_seconds": 0.18760130400005437,
           "error": "",
           "predicted_boxes": [
             [
@@ -1526,7 +1526,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 3.451783580815839,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07224065199989127,
+          "elapsed_seconds": 0.18385526400015806,
           "error": "",
           "predicted_boxes": [
             [
@@ -1566,7 +1566,7 @@
           "mean_iou": 0.7808602697887503,
           "iou_sum": 3.1234410791550014,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07117082300010225,
+          "elapsed_seconds": 0.10256047499979104,
           "error": "",
           "predicted_boxes": [
             [
@@ -1606,7 +1606,7 @@
           "mean_iou": 0.6620285628909652,
           "iou_sum": 2.648114251563861,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07684443200014357,
+          "elapsed_seconds": 0.21120957399989493,
           "error": "",
           "predicted_boxes": [
             [
@@ -1646,7 +1646,7 @@
           "mean_iou": 0.7719117592291124,
           "iou_sum": 3.0876470369164495,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07693726000024981,
+          "elapsed_seconds": 0.2628251219998674,
           "error": "",
           "predicted_boxes": [
             [
@@ -1686,7 +1686,7 @@
           "mean_iou": 0.6829191569675999,
           "iou_sum": 2.7316766278703994,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.01976138500003799,
+          "elapsed_seconds": 0.035719531000268034,
           "error": "",
           "predicted_boxes": [
             [
@@ -1726,7 +1726,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07345691199998328,
+          "elapsed_seconds": 0.19101550000004863,
           "error": "",
           "predicted_boxes": [
             [
@@ -1754,7 +1754,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.022159887000270828,
+          "elapsed_seconds": 0.0549569300001167,
           "error": "",
           "predicted_boxes": [
             [
@@ -1806,7 +1806,7 @@
           "mean_iou": 0.9089718935183991,
           "iou_sum": 3.6358875740735965,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.2288524249997863,
+          "elapsed_seconds": 0.5480393620000541,
           "error": "",
           "predicted_boxes": [
             [
@@ -1846,7 +1846,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.020619638999960443,
+          "elapsed_seconds": 0.05374414500010971,
           "error": "",
           "predicted_boxes": [
             [
@@ -1868,7 +1868,7 @@
           "mean_iou": 0.9140468269380341,
           "iou_sum": 8.226421442442307,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09293512300018847,
+          "elapsed_seconds": 0.13308531999973638,
           "error": "",
           "predicted_boxes": [
             [
@@ -1938,7 +1938,7 @@
           "mean_iou": 0.3532255065997397,
           "iou_sum": 1.7661275329986985,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08145115800016356,
+          "elapsed_seconds": 0.09100533199989513,
           "error": "",
           "predicted_boxes": [
             [
@@ -1984,7 +1984,7 @@
           "mean_iou": 0.7704564209991748,
           "iou_sum": 3.852282104995874,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07665084000018396,
+          "elapsed_seconds": 0.09581902200034165,
           "error": "",
           "predicted_boxes": [
             [
@@ -2030,7 +2030,7 @@
           "mean_iou": 0.6635497894061128,
           "iou_sum": 3.3177489470305637,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08855364900000495,
+          "elapsed_seconds": 0.11091851699984545,
           "error": "",
           "predicted_boxes": [
             [
@@ -2076,7 +2076,7 @@
           "mean_iou": 0.7214239896088172,
           "iou_sum": 3.6071199480440863,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0948936549998507,
+          "elapsed_seconds": 0.10174980800002231,
           "error": "",
           "predicted_boxes": [
             [
@@ -2122,7 +2122,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 3.869875222816399,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02119941099999778,
+          "elapsed_seconds": 0.025760272000297846,
           "error": "",
           "predicted_boxes": [
             [
@@ -2168,7 +2168,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07398013899955913,
+          "elapsed_seconds": 0.11845674699998199,
           "error": "",
           "predicted_boxes": [
             [
@@ -2196,7 +2196,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.023667819000365853,
+          "elapsed_seconds": 0.026925906000087707,
           "error": "",
           "predicted_boxes": [
             [
@@ -2248,7 +2248,7 @@
           "mean_iou": 0.6294099281923197,
           "iou_sum": 3.1470496409615984,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.015249413999754324,
+          "elapsed_seconds": 0.01849115699997128,
           "error": "",
           "predicted_boxes": [
             [
@@ -2294,7 +2294,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.016275943999971787,
+          "elapsed_seconds": 0.01937950000001365,
           "error": "",
           "predicted_boxes": [
             [
@@ -2316,7 +2316,7 @@
           "mean_iou": 0.8867554163110977,
           "iou_sum": 4.433777081555488,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08331823299977259,
+          "elapsed_seconds": 0.11070016099984059,
           "error": "",
           "predicted_boxes": [
             [
@@ -2362,7 +2362,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 5.177675371223758,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07431633700025486,
+          "elapsed_seconds": 0.10389006199966389,
           "error": "",
           "predicted_boxes": [
             [
@@ -2414,7 +2414,7 @@
           "mean_iou": 0.7945494822523311,
           "iou_sum": 4.767296893513987,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07562577199996667,
+          "elapsed_seconds": 0.09108711699991545,
           "error": "",
           "predicted_boxes": [
             [
@@ -2466,7 +2466,7 @@
           "mean_iou": 0.6632680226490283,
           "iou_sum": 3.9796081358941695,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08493032400019729,
+          "elapsed_seconds": 0.11387207099960506,
           "error": "",
           "predicted_boxes": [
             [
@@ -2518,7 +2518,7 @@
           "mean_iou": 0.8217115293771262,
           "iou_sum": 4.930269176262757,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0886572630001865,
+          "elapsed_seconds": 0.1181084859999828,
           "error": "",
           "predicted_boxes": [
             [
@@ -2570,7 +2570,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 4.643850267379679,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02099503299996286,
+          "elapsed_seconds": 0.05151451899973836,
           "error": "",
           "predicted_boxes": [
             [
@@ -2622,7 +2622,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07542006699986814,
+          "elapsed_seconds": 0.13305889899993417,
           "error": "",
           "predicted_boxes": [
             [
@@ -2650,7 +2650,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.022751104999770178,
+          "elapsed_seconds": 0.033544873999744595,
           "error": "",
           "predicted_boxes": [
             [
@@ -2702,7 +2702,7 @@
           "mean_iou": 0.9038299008051244,
           "iou_sum": 5.4229794048307465,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.04961319799986086,
+          "elapsed_seconds": 0.08027417499988587,
           "error": "",
           "predicted_boxes": [
             [
@@ -2754,7 +2754,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.016958686000180023,
+          "elapsed_seconds": 0.020843187000082253,
           "error": "",
           "predicted_boxes": [
             [
@@ -2776,7 +2776,7 @@
           "mean_iou": 0.8885610988753143,
           "iou_sum": 5.331366593251886,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0825772620000862,
+          "elapsed_seconds": 0.11374477199979083,
           "error": "",
           "predicted_boxes": [
             [
@@ -2828,7 +2828,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 3.451783580815839,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07769857399989633,
+          "elapsed_seconds": 0.111270857999898,
           "error": "",
           "predicted_boxes": [
             [
@@ -2868,7 +2868,7 @@
           "mean_iou": 0.7808602697887503,
           "iou_sum": 3.1234410791550014,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0781612769997082,
+          "elapsed_seconds": 0.09138196899994,
           "error": "",
           "predicted_boxes": [
             [
@@ -2908,7 +2908,7 @@
           "mean_iou": 0.6620285628909652,
           "iou_sum": 2.648114251563861,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08379728199997771,
+          "elapsed_seconds": 0.0940617729997939,
           "error": "",
           "predicted_boxes": [
             [
@@ -2948,7 +2948,7 @@
           "mean_iou": 0.7744445124521957,
           "iou_sum": 3.097778049808783,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07881773100007194,
+          "elapsed_seconds": 0.1028587509999852,
           "error": "",
           "predicted_boxes": [
             [
@@ -2988,7 +2988,7 @@
           "mean_iou": 0.6829191569675999,
           "iou_sum": 2.7316766278703994,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.019381917999908183,
+          "elapsed_seconds": 0.07991454800003339,
           "error": "",
           "predicted_boxes": [
             [
@@ -3028,7 +3028,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0884314939999058,
+          "elapsed_seconds": 0.10677119199999652,
           "error": "",
           "predicted_boxes": [
             [
@@ -3056,7 +3056,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02382118299965441,
+          "elapsed_seconds": 0.06536729099980221,
           "error": "",
           "predicted_boxes": [
             [
@@ -3108,7 +3108,7 @@
           "mean_iou": 0.8842712336318399,
           "iou_sum": 3.5370849345273596,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07869092900000396,
+          "elapsed_seconds": 0.11237461299970164,
           "error": "",
           "predicted_boxes": [
             [
@@ -3148,7 +3148,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.017406241000117006,
+          "elapsed_seconds": 0.021728649999658955,
           "error": "",
           "predicted_boxes": [
             [
@@ -3170,7 +3170,7 @@
           "mean_iou": 0.8897226771828591,
           "iou_sum": 6.228058740280015,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08686765999982526,
+          "elapsed_seconds": 0.10661148899998807,
           "error": "",
           "predicted_boxes": [
             [
@@ -3228,7 +3228,7 @@
           "mean_iou": 0.3532255065997397,
           "iou_sum": 1.7661275329986985,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07423750299994936,
+          "elapsed_seconds": 0.08784830200011129,
           "error": "",
           "predicted_boxes": [
             [
@@ -3274,7 +3274,7 @@
           "mean_iou": 0.7704564209991748,
           "iou_sum": 3.852282104995874,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07370419500011849,
+          "elapsed_seconds": 0.11686060200008797,
           "error": "",
           "predicted_boxes": [
             [
@@ -3320,7 +3320,7 @@
           "mean_iou": 0.6635497894061128,
           "iou_sum": 3.3177489470305637,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08184612600007313,
+          "elapsed_seconds": 0.11751091599990104,
           "error": "",
           "predicted_boxes": [
             [
@@ -3366,7 +3366,7 @@
           "mean_iou": 0.8183015985962341,
           "iou_sum": 4.09150799298117,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08775267700002587,
+          "elapsed_seconds": 0.11608924699976342,
           "error": "",
           "predicted_boxes": [
             [
@@ -3412,7 +3412,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 3.869875222816399,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.021317989999715792,
+          "elapsed_seconds": 0.02735240199990585,
           "error": "",
           "predicted_boxes": [
             [
@@ -3458,7 +3458,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08601781199968173,
+          "elapsed_seconds": 0.1285254360000181,
           "error": "",
           "predicted_boxes": [
             [
@@ -3486,7 +3486,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.022607687000345322,
+          "elapsed_seconds": 0.030015663000085624,
           "error": "",
           "predicted_boxes": [
             [
@@ -3538,7 +3538,7 @@
           "mean_iou": 0.9050498011748145,
           "iou_sum": 4.525249005874072,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.22553691400025855,
+          "elapsed_seconds": 0.2618956969999999,
           "error": "",
           "predicted_boxes": [
             [
@@ -3584,7 +3584,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.023041427999942243,
+          "elapsed_seconds": 0.03137274600021556,
           "error": "",
           "predicted_boxes": [
             [
@@ -3606,7 +3606,7 @@
           "mean_iou": 0.8907060314970515,
           "iou_sum": 7.125648251976413,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09358379099967351,
+          "elapsed_seconds": 0.14191499800017482,
           "error": "",
           "predicted_boxes": [
             [
@@ -3670,7 +3670,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 5.177675371223758,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08708370099975582,
+          "elapsed_seconds": 0.1496818630002963,
           "error": "",
           "predicted_boxes": [
             [
@@ -3722,7 +3722,7 @@
           "mean_iou": 0.7945494822523311,
           "iou_sum": 4.767296893513987,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09020618499971533,
+          "elapsed_seconds": 0.16762774299968441,
           "error": "",
           "predicted_boxes": [
             [
@@ -3774,7 +3774,7 @@
           "mean_iou": 0.6632680226490283,
           "iou_sum": 3.9796081358941695,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09928524699989794,
+          "elapsed_seconds": 0.17954553000026863,
           "error": "",
           "predicted_boxes": [
             [
@@ -3826,7 +3826,7 @@
           "mean_iou": 0.8332126745142558,
           "iou_sum": 4.9992760470855355,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09306601200023579,
+          "elapsed_seconds": 0.18595726600005946,
           "error": "",
           "predicted_boxes": [
             [
@@ -3878,7 +3878,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 4.643850267379679,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.022637315999872953,
+          "elapsed_seconds": 0.029572450000159733,
           "error": "",
           "predicted_boxes": [
             [
@@ -3930,7 +3930,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08204083100008575,
+          "elapsed_seconds": 0.13847492900004,
           "error": "",
           "predicted_boxes": [
             [
@@ -3958,7 +3958,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.023523886000020866,
+          "elapsed_seconds": 0.0358703280003283,
           "error": "",
           "predicted_boxes": [
             [
@@ -4010,7 +4010,7 @@
           "mean_iou": 0.6294099281923197,
           "iou_sum": 3.7764595691539182,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0143106259997694,
+          "elapsed_seconds": 0.02343150800015792,
           "error": "",
           "predicted_boxes": [
             [
@@ -4062,7 +4062,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.01707205699995029,
+          "elapsed_seconds": 0.030846068999835552,
           "error": "",
           "predicted_boxes": [
             [
@@ -4084,7 +4084,7 @@
           "mean_iou": 0.9140468269380341,
           "iou_sum": 8.226421442442307,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09302712199996677,
+          "elapsed_seconds": 0.21935273999997662,
           "error": "",
           "predicted_boxes": [
             [
@@ -4154,7 +4154,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 3.451783580815839,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08481979099997261,
+          "elapsed_seconds": 0.14897531599990543,
           "error": "",
           "predicted_boxes": [
             [
@@ -4194,7 +4194,7 @@
           "mean_iou": 0.7808602697887503,
           "iou_sum": 3.1234410791550014,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07664128200030973,
+          "elapsed_seconds": 0.12455247800016878,
           "error": "",
           "predicted_boxes": [
             [
@@ -4234,7 +4234,7 @@
           "mean_iou": 0.6620285628909652,
           "iou_sum": 2.648114251563861,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08063376299969605,
+          "elapsed_seconds": 0.1501598700001523,
           "error": "",
           "predicted_boxes": [
             [
@@ -4274,7 +4274,7 @@
           "mean_iou": 0.7727302250403771,
           "iou_sum": 3.0909209001615086,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08795856699998694,
+          "elapsed_seconds": 0.2455038340003739,
           "error": "",
           "predicted_boxes": [
             [
@@ -4314,7 +4314,7 @@
           "mean_iou": 0.6829191569675999,
           "iou_sum": 2.7316766278703994,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.019747535000078642,
+          "elapsed_seconds": 0.031932661999690026,
           "error": "",
           "predicted_boxes": [
             [
@@ -4354,7 +4354,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07930316900001344,
+          "elapsed_seconds": 0.11083614800008945,
           "error": "",
           "predicted_boxes": [
             [
@@ -4382,7 +4382,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.024146616000052745,
+          "elapsed_seconds": 0.027449304000128905,
           "error": "",
           "predicted_boxes": [
             [
@@ -4434,7 +4434,7 @@
           "mean_iou": 0.9038299008051244,
           "iou_sum": 3.6153196032204975,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.06393444800005454,
+          "elapsed_seconds": 0.056758329999865964,
           "error": "",
           "predicted_boxes": [
             [
@@ -4467,8 +4467,8 @@
     },
     {
       "pages": 100,
-      "elapsed_seconds": 7.9885010120001425,
-      "peak_rss_mb": 158.79296875,
+      "elapsed_seconds": 8.29905833299972,
+      "peak_rss_mb": 158.8828125,
       "failures": 0,
       "failure_rate": 0.0,
       "metrics": {
@@ -4480,7 +4480,7 @@
         "mean_matched_iou": 0.8020086493882229,
         "right_to_left_order_rate": 1.0,
         "failures": 0,
-        "elapsed_seconds": 7.988076404001276
+        "elapsed_seconds": 8.298673357002372
       },
       "by_scenario": {
         "crowded": {
@@ -4492,7 +4492,7 @@
           "mean_matched_iou": 0.8965062111801244,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.296014679000109
+          "elapsed_seconds": 0.26687496500017005
         },
         "edge": {
           "pages": 10,
@@ -4503,7 +4503,7 @@
           "mean_matched_iou": 0.9220708910599621,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.9928733779997856
+          "elapsed_seconds": 0.9525759550015209
         },
         "multi": {
           "pages": 10,
@@ -4514,7 +4514,7 @@
           "mean_matched_iou": 0.8955792031287461,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 1.023920191000343
+          "elapsed_seconds": 1.1322908059992187
         },
         "noise": {
           "pages": 10,
@@ -4525,7 +4525,7 @@
           "mean_matched_iou": 0.7955433795443181,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 1.1491242840002087
+          "elapsed_seconds": 1.1399244769995676
         },
         "partial": {
           "pages": 10,
@@ -4536,7 +4536,7 @@
           "mean_matched_iou": 0.782704108411216,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.9341596660005962
+          "elapsed_seconds": 1.024025194000842
         },
         "resolution": {
           "pages": 10,
@@ -4547,7 +4547,7 @@
           "mean_matched_iou": 0.8169017457691546,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.9391195880007217
+          "elapsed_seconds": 1.0022029169995221
         },
         "single": {
           "pages": 10,
@@ -4558,7 +4558,7 @@
           "mean_matched_iou": 0.8236325385694252,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.36780942600034905
+          "elapsed_seconds": 0.38714362499968047
         },
         "sparse": {
           "pages": 10,
@@ -4569,7 +4569,7 @@
           "mean_matched_iou": 0.7069090415496067,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.985783389000062
+          "elapsed_seconds": 1.0110849160000726
         },
         "thin": {
           "pages": 10,
@@ -4580,7 +4580,7 @@
           "mean_matched_iou": 0.7442425098381599,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.2617416520001825
+          "elapsed_seconds": 0.260352080001212
         },
         "tilted": {
           "pages": 10,
@@ -4591,7 +4591,7 @@
           "mean_matched_iou": 0.6629495562250948,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 1.0375301509989185
+          "elapsed_seconds": 1.1221984220005652
         }
       },
       "page_results": [
@@ -4606,7 +4606,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.15606053600004088,
+          "elapsed_seconds": 0.17604353900014758,
           "error": "",
           "predicted_boxes": [
             [
@@ -4628,7 +4628,7 @@
           "mean_iou": 0.8867554163110977,
           "iou_sum": 4.433777081555488,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.10152402499988966,
+          "elapsed_seconds": 0.12394453300021269,
           "error": "",
           "predicted_boxes": [
             [
@@ -4674,7 +4674,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 3.451783580815839,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08166386999982933,
+          "elapsed_seconds": 0.08946543299998666,
           "error": "",
           "predicted_boxes": [
             [
@@ -4714,7 +4714,7 @@
           "mean_iou": 0.7808602697887503,
           "iou_sum": 3.1234410791550014,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07512411500010785,
+          "elapsed_seconds": 0.08551711700010856,
           "error": "",
           "predicted_boxes": [
             [
@@ -4754,7 +4754,7 @@
           "mean_iou": 0.6620285628909652,
           "iou_sum": 2.648114251563861,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08495781299961891,
+          "elapsed_seconds": 0.1061238880001838,
           "error": "",
           "predicted_boxes": [
             [
@@ -4794,7 +4794,7 @@
           "mean_iou": 0.8222005184933281,
           "iou_sum": 3.2888020739733124,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.1206717469999603,
+          "elapsed_seconds": 0.11262780399965777,
           "error": "",
           "predicted_boxes": [
             [
@@ -4834,7 +4834,7 @@
           "mean_iou": 0.6829191569675999,
           "iou_sum": 2.7316766278703994,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.023016079000171885,
+          "elapsed_seconds": 0.02123934100018232,
           "error": "",
           "predicted_boxes": [
             [
@@ -4874,7 +4874,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09180651900032899,
+          "elapsed_seconds": 0.08337416900030803,
           "error": "",
           "predicted_boxes": [
             [
@@ -4902,7 +4902,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02666090200000326,
+          "elapsed_seconds": 0.02506964899976083,
           "error": "",
           "predicted_boxes": [
             [
@@ -4954,7 +4954,7 @@
           "mean_iou": 0.6294099281923197,
           "iou_sum": 2.5176397127692787,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.01583867499994085,
+          "elapsed_seconds": 0.015026133999981539,
           "error": "",
           "predicted_boxes": [
             [
@@ -4994,7 +4994,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.018462038000052416,
+          "elapsed_seconds": 0.025872079999771813,
           "error": "",
           "predicted_boxes": [
             [
@@ -5016,7 +5016,7 @@
           "mean_iou": 0.8885610988753143,
           "iou_sum": 5.331366593251886,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09232062000000951,
+          "elapsed_seconds": 0.16301704999978028,
           "error": "",
           "predicted_boxes": [
             [
@@ -5068,7 +5068,7 @@
           "mean_iou": 0.3532255065997397,
           "iou_sum": 1.7661275329986985,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08386053599997467,
+          "elapsed_seconds": 0.19771087199978865,
           "error": "",
           "predicted_boxes": [
             [
@@ -5114,7 +5114,7 @@
           "mean_iou": 0.7704564209991748,
           "iou_sum": 3.852282104995874,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08324710800025059,
+          "elapsed_seconds": 0.19000601500010816,
           "error": "",
           "predicted_boxes": [
             [
@@ -5160,7 +5160,7 @@
           "mean_iou": 0.6635497894061128,
           "iou_sum": 3.3177489470305637,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09460498700036624,
+          "elapsed_seconds": 0.1588935270001457,
           "error": "",
           "predicted_boxes": [
             [
@@ -5206,7 +5206,7 @@
           "mean_iou": 0.8572262471881785,
           "iou_sum": 4.286131235940892,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0993418319999364,
+          "elapsed_seconds": 0.13336662699975932,
           "error": "",
           "predicted_boxes": [
             [
@@ -5252,7 +5252,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 3.869875222816399,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.026772336000249197,
+          "elapsed_seconds": 0.0448922450000282,
           "error": "",
           "predicted_boxes": [
             [
@@ -5298,7 +5298,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08760204200007138,
+          "elapsed_seconds": 0.16290650900009496,
           "error": "",
           "predicted_boxes": [
             [
@@ -5326,7 +5326,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02787848700018003,
+          "elapsed_seconds": 0.034391097000025184,
           "error": "",
           "predicted_boxes": [
             [
@@ -5378,7 +5378,7 @@
           "mean_iou": 0.9038299008051244,
           "iou_sum": 4.519149504025622,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.051432000000204425,
+          "elapsed_seconds": 0.06991961199992147,
           "error": "",
           "predicted_boxes": [
             [
@@ -5424,7 +5424,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.021946667000065645,
+          "elapsed_seconds": 0.026797926000199368,
           "error": "",
           "predicted_boxes": [
             [
@@ -5446,7 +5446,7 @@
           "mean_iou": 0.8897226771828591,
           "iou_sum": 6.228058740280015,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09873384200000146,
+          "elapsed_seconds": 0.11715213499974197,
           "error": "",
           "predicted_boxes": [
             [
@@ -5504,7 +5504,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 5.177675371223758,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08612336800024423,
+          "elapsed_seconds": 0.11892449800006943,
           "error": "",
           "predicted_boxes": [
             [
@@ -5556,7 +5556,7 @@
           "mean_iou": 0.7945494822523311,
           "iou_sum": 4.767296893513987,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08981051699993259,
+          "elapsed_seconds": 0.08947634500009372,
           "error": "",
           "predicted_boxes": [
             [
@@ -5608,7 +5608,7 @@
           "mean_iou": 0.6632680226490283,
           "iou_sum": 3.9796081358941695,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.12599902999954793,
+          "elapsed_seconds": 0.10813802299981035,
           "error": "",
           "predicted_boxes": [
             [
@@ -5660,7 +5660,7 @@
           "mean_iou": 0.7503621894161825,
           "iou_sum": 4.5021731364970945,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.12115210000001753,
+          "elapsed_seconds": 0.1184063660002721,
           "error": "",
           "predicted_boxes": [
             [
@@ -5712,7 +5712,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 4.643850267379679,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.04965604900007747,
+          "elapsed_seconds": 0.02239744899998186,
           "error": "",
           "predicted_boxes": [
             [
@@ -5764,7 +5764,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.16512662600007388,
+          "elapsed_seconds": 0.0787524500001382,
           "error": "",
           "predicted_boxes": [
             [
@@ -5792,7 +5792,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.04825952400005917,
+          "elapsed_seconds": 0.024339848999716196,
           "error": "",
           "predicted_boxes": [
             [
@@ -5844,7 +5844,7 @@
           "mean_iou": 0.8885610988753143,
           "iou_sum": 5.331366593251886,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.16320463599959112,
+          "elapsed_seconds": 0.09020351200024379,
           "error": "",
           "predicted_boxes": [
             [
@@ -5896,7 +5896,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.03068483099968944,
+          "elapsed_seconds": 0.019351356999777636,
           "error": "",
           "predicted_boxes": [
             [
@@ -5918,7 +5918,7 @@
           "mean_iou": 0.8907060314970515,
           "iou_sum": 7.125648251976413,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.12919767800030968,
+          "elapsed_seconds": 0.09783042099979866,
           "error": "",
           "predicted_boxes": [
             [
@@ -5982,7 +5982,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 3.451783580815839,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.10715113799960818,
+          "elapsed_seconds": 0.09186127199973271,
           "error": "",
           "predicted_boxes": [
             [
@@ -6022,7 +6022,7 @@
           "mean_iou": 0.7808602697887503,
           "iou_sum": 3.1234410791550014,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.12519493999980114,
+          "elapsed_seconds": 0.12269902400021238,
           "error": "",
           "predicted_boxes": [
             [
@@ -6062,7 +6062,7 @@
           "mean_iou": 0.6620285628909652,
           "iou_sum": 2.648114251563861,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.13341598099987095,
+          "elapsed_seconds": 0.16013125500012393,
           "error": "",
           "predicted_boxes": [
             [
@@ -6102,7 +6102,7 @@
           "mean_iou": 0.7719117592291124,
           "iou_sum": 3.0876470369164495,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.1463771580001776,
+          "elapsed_seconds": 0.14745290600012595,
           "error": "",
           "predicted_boxes": [
             [
@@ -6142,7 +6142,7 @@
           "mean_iou": 0.6829191569675999,
           "iou_sum": 2.7316766278703994,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02477918199974738,
+          "elapsed_seconds": 0.023922115999994276,
           "error": "",
           "predicted_boxes": [
             [
@@ -6182,7 +6182,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09453105900001901,
+          "elapsed_seconds": 0.09354897200000778,
           "error": "",
           "predicted_boxes": [
             [
@@ -6210,7 +6210,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.030521457999839186,
+          "elapsed_seconds": 0.029179535999901418,
           "error": "",
           "predicted_boxes": [
             [
@@ -6262,7 +6262,7 @@
           "mean_iou": 0.9089718935183991,
           "iou_sum": 3.6358875740735965,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.2718472810001913,
+          "elapsed_seconds": 0.33843523199993797,
           "error": "",
           "predicted_boxes": [
             [
@@ -6302,7 +6302,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.03325111599997399,
+          "elapsed_seconds": 0.03940757000009398,
           "error": "",
           "predicted_boxes": [
             [
@@ -6324,7 +6324,7 @@
           "mean_iou": 0.9140468269380341,
           "iou_sum": 8.226421442442307,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.12285540799985029,
+          "elapsed_seconds": 0.157182118000037,
           "error": "",
           "predicted_boxes": [
             [
@@ -6394,7 +6394,7 @@
           "mean_iou": 0.3532255065997397,
           "iou_sum": 1.7661275329986985,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.1247562530002142,
+          "elapsed_seconds": 0.09276491600030567,
           "error": "",
           "predicted_boxes": [
             [
@@ -6440,7 +6440,7 @@
           "mean_iou": 0.7704564209991748,
           "iou_sum": 3.852282104995874,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.12157595300004687,
+          "elapsed_seconds": 0.11225786600016363,
           "error": "",
           "predicted_boxes": [
             [
@@ -6486,7 +6486,7 @@
           "mean_iou": 0.6635497894061128,
           "iou_sum": 3.3177489470305637,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.12241441000014675,
+          "elapsed_seconds": 0.13073277900002722,
           "error": "",
           "predicted_boxes": [
             [
@@ -6532,7 +6532,7 @@
           "mean_iou": 0.7214239896088172,
           "iou_sum": 3.6071199480440863,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.14232247300014933,
+          "elapsed_seconds": 0.1455565910000587,
           "error": "",
           "predicted_boxes": [
             [
@@ -6578,7 +6578,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 3.869875222816399,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02602022200017018,
+          "elapsed_seconds": 0.02419069000006857,
           "error": "",
           "predicted_boxes": [
             [
@@ -6624,7 +6624,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.12314480699978958,
+          "elapsed_seconds": 0.1028806640001676,
           "error": "",
           "predicted_boxes": [
             [
@@ -6652,7 +6652,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.04431412599979012,
+          "elapsed_seconds": 0.026762115000110498,
           "error": "",
           "predicted_boxes": [
             [
@@ -6704,7 +6704,7 @@
           "mean_iou": 0.6294099281923197,
           "iou_sum": 3.1470496409615984,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.017967563000183873,
+          "elapsed_seconds": 0.01755175199969017,
           "error": "",
           "predicted_boxes": [
             [
@@ -6750,7 +6750,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.028078681999886612,
+          "elapsed_seconds": 0.019351056999767025,
           "error": "",
           "predicted_boxes": [
             [
@@ -6772,7 +6772,7 @@
           "mean_iou": 0.8867554163110977,
           "iou_sum": 4.433777081555488,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.11715701299999637,
+          "elapsed_seconds": 0.0929014149996874,
           "error": "",
           "predicted_boxes": [
             [
@@ -6818,7 +6818,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 5.177675371223758,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.18224250299999767,
+          "elapsed_seconds": 0.08724475899998652,
           "error": "",
           "predicted_boxes": [
             [
@@ -6870,7 +6870,7 @@
           "mean_iou": 0.7945494822523311,
           "iou_sum": 4.767296893513987,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.11914975199988476,
+          "elapsed_seconds": 0.08956260500008284,
           "error": "",
           "predicted_boxes": [
             [
@@ -6922,7 +6922,7 @@
           "mean_iou": 0.6632680226490283,
           "iou_sum": 3.9796081358941695,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.12774071000012555,
+          "elapsed_seconds": 0.10282700300012948,
           "error": "",
           "predicted_boxes": [
             [
@@ -6974,7 +6974,7 @@
           "mean_iou": 0.8217115293771262,
           "iou_sum": 4.930269176262757,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.14038544699997146,
+          "elapsed_seconds": 0.11693850399979056,
           "error": "",
           "predicted_boxes": [
             [
@@ -7026,7 +7026,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 4.643850267379679,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.025212344999999914,
+          "elapsed_seconds": 0.03603494100025273,
           "error": "",
           "predicted_boxes": [
             [
@@ -7078,7 +7078,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08425719799970466,
+          "elapsed_seconds": 0.1122316089999913,
           "error": "",
           "predicted_boxes": [
             [
@@ -7106,7 +7106,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.022920462000001862,
+          "elapsed_seconds": 0.02592281900024318,
           "error": "",
           "predicted_boxes": [
             [
@@ -7158,7 +7158,7 @@
           "mean_iou": 0.9038299008051244,
           "iou_sum": 5.4229794048307465,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0484418830001232,
+          "elapsed_seconds": 0.056088631999955396,
           "error": "",
           "predicted_boxes": [
             [
@@ -7210,7 +7210,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.016747227999985626,
+          "elapsed_seconds": 0.018106847000126436,
           "error": "",
           "predicted_boxes": [
             [
@@ -7232,7 +7232,7 @@
           "mean_iou": 0.8885610988753143,
           "iou_sum": 5.331366593251886,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08304068200004622,
+          "elapsed_seconds": 0.08672992499987231,
           "error": "",
           "predicted_boxes": [
             [
@@ -7284,7 +7284,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 3.451783580815839,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07767707099992549,
+          "elapsed_seconds": 0.08201912000004086,
           "error": "",
           "predicted_boxes": [
             [
@@ -7324,7 +7324,7 @@
           "mean_iou": 0.7808602697887503,
           "iou_sum": 3.1234410791550014,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07744677300024705,
+          "elapsed_seconds": 0.08197472400024708,
           "error": "",
           "predicted_boxes": [
             [
@@ -7364,7 +7364,7 @@
           "mean_iou": 0.6620285628909652,
           "iou_sum": 2.648114251563861,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08837407399960284,
+          "elapsed_seconds": 0.08679056499977378,
           "error": "",
           "predicted_boxes": [
             [
@@ -7404,7 +7404,7 @@
           "mean_iou": 0.7744445124521957,
           "iou_sum": 3.097778049808783,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08676580800010925,
+          "elapsed_seconds": 0.08906807999983357,
           "error": "",
           "predicted_boxes": [
             [
@@ -7444,7 +7444,7 @@
           "mean_iou": 0.6829191569675999,
           "iou_sum": 2.7316766278703994,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02116788400007863,
+          "elapsed_seconds": 0.021225462000074913,
           "error": "",
           "predicted_boxes": [
             [
@@ -7484,7 +7484,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07674680399986755,
+          "elapsed_seconds": 0.07867557400004443,
           "error": "",
           "predicted_boxes": [
             [
@@ -7512,7 +7512,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02342810800018924,
+          "elapsed_seconds": 0.025764414000150282,
           "error": "",
           "predicted_boxes": [
             [
@@ -7564,7 +7564,7 @@
           "mean_iou": 0.8842712336318399,
           "iou_sum": 3.5370849345273596,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.083929437000279,
+          "elapsed_seconds": 0.0885582619998786,
           "error": "",
           "predicted_boxes": [
             [
@@ -7604,7 +7604,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.017683646000023145,
+          "elapsed_seconds": 0.019055728999774146,
           "error": "",
           "predicted_boxes": [
             [
@@ -7626,7 +7626,7 @@
           "mean_iou": 0.8897226771828591,
           "iou_sum": 6.228058740280015,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08619064200001958,
+          "elapsed_seconds": 0.09561282000004212,
           "error": "",
           "predicted_boxes": [
             [
@@ -7684,7 +7684,7 @@
           "mean_iou": 0.3532255065997397,
           "iou_sum": 1.7661275329986985,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07527108400017823,
+          "elapsed_seconds": 0.08335736600020027,
           "error": "",
           "predicted_boxes": [
             [
@@ -7730,7 +7730,7 @@
           "mean_iou": 0.7704564209991748,
           "iou_sum": 3.852282104995874,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07526227400012431,
+          "elapsed_seconds": 0.08312125099973855,
           "error": "",
           "predicted_boxes": [
             [
@@ -7776,7 +7776,7 @@
           "mean_iou": 0.6635497894061128,
           "iou_sum": 3.3177489470305637,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08234896600015418,
+          "elapsed_seconds": 0.09105957700012368,
           "error": "",
           "predicted_boxes": [
             [
@@ -7822,7 +7822,7 @@
           "mean_iou": 0.8183015985962341,
           "iou_sum": 4.09150799298117,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08405090099995505,
+          "elapsed_seconds": 0.09271374999980253,
           "error": "",
           "predicted_boxes": [
             [
@@ -7868,7 +7868,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 3.869875222816399,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.020416880000084348,
+          "elapsed_seconds": 0.021996932000092784,
           "error": "",
           "predicted_boxes": [
             [
@@ -7914,7 +7914,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07724512599997979,
+          "elapsed_seconds": 0.08386013100016498,
           "error": "",
           "predicted_boxes": [
             [
@@ -7942,7 +7942,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.022994460000063555,
+          "elapsed_seconds": 0.026221293000162404,
           "error": "",
           "predicted_boxes": [
             [
@@ -7994,7 +7994,7 @@
           "mean_iou": 0.9050498011748145,
           "iou_sum": 4.525249005874072,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.22124012399990534,
+          "elapsed_seconds": 0.26300096499971914,
           "error": "",
           "predicted_boxes": [
             [
@@ -8040,7 +8040,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.023613171000306465,
+          "elapsed_seconds": 0.025305216000106157,
           "error": "",
           "predicted_boxes": [
             [
@@ -8062,7 +8062,7 @@
           "mean_iou": 0.8907060314970515,
           "iou_sum": 7.125648251976413,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09186608299978616,
+          "elapsed_seconds": 0.10223159399993165,
           "error": "",
           "predicted_boxes": [
             [
@@ -8126,7 +8126,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 5.177675371223758,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07737518000021737,
+          "elapsed_seconds": 0.08615213900020535,
           "error": "",
           "predicted_boxes": [
             [
@@ -8178,7 +8178,7 @@
           "mean_iou": 0.7945494822523311,
           "iou_sum": 4.767296893513987,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08147502800011353,
+          "elapsed_seconds": 0.08775640000021667,
           "error": "",
           "predicted_boxes": [
             [
@@ -8230,7 +8230,7 @@
           "mean_iou": 0.6632680226490283,
           "iou_sum": 3.9796081358941695,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.090386560999832,
+          "elapsed_seconds": 0.09173653700008799,
           "error": "",
           "predicted_boxes": [
             [
@@ -8282,7 +8282,7 @@
           "mean_iou": 0.8332126745142558,
           "iou_sum": 4.9992760470855355,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.11594542800003182,
+          "elapsed_seconds": 0.09466820900024686,
           "error": "",
           "predicted_boxes": [
             [
@@ -8334,7 +8334,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 4.643850267379679,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02161120699975072,
+          "elapsed_seconds": 0.023349746000349114,
           "error": "",
           "predicted_boxes": [
             [
@@ -8386,7 +8386,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09381851399984953,
+          "elapsed_seconds": 0.08032862000027308,
           "error": "",
           "predicted_boxes": [
             [
@@ -8414,7 +8414,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.024546584999825427,
+          "elapsed_seconds": 0.024151045000053273,
           "error": "",
           "predicted_boxes": [
             [
@@ -8466,7 +8466,7 @@
           "mean_iou": 0.6294099281923197,
           "iou_sum": 3.7764595691539182,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.016142996000326093,
+          "elapsed_seconds": 0.01607988400019167,
           "error": "",
           "predicted_boxes": [
             [
@@ -8518,7 +8518,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.021281511000324826,
+          "elapsed_seconds": 0.01785230399991633,
           "error": "",
           "predicted_boxes": [
             [
@@ -8540,7 +8540,7 @@
           "mean_iou": 0.9140468269380341,
           "iou_sum": 8.226421442442307,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.10103419800043412,
+          "elapsed_seconds": 0.09568879500011462,
           "error": "",
           "predicted_boxes": [
             [
@@ -8610,7 +8610,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 3.451783580815839,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08966238599987264,
+          "elapsed_seconds": 0.08158454099975643,
           "error": "",
           "predicted_boxes": [
             [
@@ -8650,7 +8650,7 @@
           "mean_iou": 0.7808602697887503,
           "iou_sum": 3.1234410791550014,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08587320600008752,
+          "elapsed_seconds": 0.08165384699987044,
           "error": "",
           "predicted_boxes": [
             [
@@ -8690,7 +8690,7 @@
           "mean_iou": 0.6620285628909652,
           "iou_sum": 2.648114251563861,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0872876189996532,
+          "elapsed_seconds": 0.08576526800015927,
           "error": "",
           "predicted_boxes": [
             [
@@ -8730,7 +8730,7 @@
           "mean_iou": 0.7727302250403771,
           "iou_sum": 3.0909209001615086,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09211138999989998,
+          "elapsed_seconds": 0.08912564000002021,
           "error": "",
           "predicted_boxes": [
             [
@@ -8770,7 +8770,7 @@
           "mean_iou": 0.6829191569675999,
           "iou_sum": 2.7316766278703994,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.023089467999852786,
+          "elapsed_seconds": 0.02110315800018725,
           "error": "",
           "predicted_boxes": [
             [
@@ -8810,7 +8810,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09859468300010121,
+          "elapsed_seconds": 0.07601725700033057,
           "error": "",
           "predicted_boxes": [
             [
@@ -8838,7 +8838,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02449056700015717,
+          "elapsed_seconds": 0.025073148000046785,
           "error": "",
           "predicted_boxes": [
             [
@@ -8890,7 +8890,7 @@
           "mean_iou": 0.9038299008051244,
           "iou_sum": 3.6153196032204975,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.04907499299997653,
+          "elapsed_seconds": 0.04733893200000239,
           "error": "",
           "predicted_boxes": [
             [
@@ -8923,8 +8923,8 @@
     },
     {
       "pages": 100,
-      "elapsed_seconds": 6.542062185999839,
-      "peak_rss_mb": 158.6796875,
+      "elapsed_seconds": 8.185757707999983,
+      "peak_rss_mb": 158.93359375,
       "failures": 0,
       "failure_rate": 0.0,
       "metrics": {
@@ -8936,7 +8936,7 @@
         "mean_matched_iou": 0.8020086493882229,
         "right_to_left_order_rate": 1.0,
         "failures": 0,
-        "elapsed_seconds": 6.541727607997018
+        "elapsed_seconds": 8.185343943998305
       },
       "by_scenario": {
         "crowded": {
@@ -8948,7 +8948,7 @@
           "mean_matched_iou": 0.8965062111801244,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.23404961399955937
+          "elapsed_seconds": 0.3076313100000334
         },
         "edge": {
           "pages": 10,
@@ -8959,7 +8959,7 @@
           "mean_matched_iou": 0.9220708910599621,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.7575032089994238
+          "elapsed_seconds": 0.9884616439990168
         },
         "multi": {
           "pages": 10,
@@ -8970,7 +8970,7 @@
           "mean_matched_iou": 0.8955792031287461,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.9088997730004849
+          "elapsed_seconds": 1.1198043819986196
         },
         "noise": {
           "pages": 10,
@@ -8981,7 +8981,7 @@
           "mean_matched_iou": 0.7955433795443181,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.8704457509993517
+          "elapsed_seconds": 1.1160770740007138
         },
         "partial": {
           "pages": 10,
@@ -8992,7 +8992,7 @@
           "mean_matched_iou": 0.782704108411216,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.786202368999966
+          "elapsed_seconds": 0.8929620710000563
         },
         "resolution": {
           "pages": 10,
@@ -9003,7 +9003,7 @@
           "mean_matched_iou": 0.8169017457691546,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.7982168569992609
+          "elapsed_seconds": 1.058110415000101
         },
         "single": {
           "pages": 10,
@@ -9014,7 +9014,7 @@
           "mean_matched_iou": 0.8236325385694252,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.33266209499925026
+          "elapsed_seconds": 0.3807477779992041
         },
         "sparse": {
           "pages": 10,
@@ -9025,7 +9025,7 @@
           "mean_matched_iou": 0.7069090415496067,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.7846542579995912
+          "elapsed_seconds": 1.0253782350005167
         },
         "thin": {
           "pages": 10,
@@ -9036,7 +9036,7 @@
           "mean_matched_iou": 0.7442425098381599,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.20645248899973012
+          "elapsed_seconds": 0.2742828589994133
         },
         "tilted": {
           "pages": 10,
@@ -9047,7 +9047,7 @@
           "mean_matched_iou": 0.6629495562250948,
           "right_to_left_order_rate": 1.0,
           "failures": 0,
-          "elapsed_seconds": 0.8626411930003997
+          "elapsed_seconds": 1.0218881760006298
         }
       },
       "page_results": [
@@ -9062,7 +9062,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.16640071299980264,
+          "elapsed_seconds": 0.16724366800008283,
           "error": "",
           "predicted_boxes": [
             [
@@ -9084,7 +9084,7 @@
           "mean_iou": 0.8867554163110977,
           "iou_sum": 4.433777081555488,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.1063876859998345,
+          "elapsed_seconds": 0.10733774999971502,
           "error": "",
           "predicted_boxes": [
             [
@@ -9130,7 +9130,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 3.451783580815839,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08562716699998418,
+          "elapsed_seconds": 0.08786534299997584,
           "error": "",
           "predicted_boxes": [
             [
@@ -9170,7 +9170,7 @@
           "mean_iou": 0.7808602697887503,
           "iou_sum": 3.1234410791550014,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08005252999964796,
+          "elapsed_seconds": 0.08253211600003851,
           "error": "",
           "predicted_boxes": [
             [
@@ -9210,7 +9210,7 @@
           "mean_iou": 0.6620285628909652,
           "iou_sum": 2.648114251563861,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08299099199984994,
+          "elapsed_seconds": 0.09155931500026782,
           "error": "",
           "predicted_boxes": [
             [
@@ -9250,7 +9250,7 @@
           "mean_iou": 0.8222005184933281,
           "iou_sum": 3.2888020739733124,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08403585199994268,
+          "elapsed_seconds": 0.11279575800017483,
           "error": "",
           "predicted_boxes": [
             [
@@ -9290,7 +9290,7 @@
           "mean_iou": 0.6829191569675999,
           "iou_sum": 2.7316766278703994,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.019368317000044044,
+          "elapsed_seconds": 0.021238369999991846,
           "error": "",
           "predicted_boxes": [
             [
@@ -9330,7 +9330,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07560373599972081,
+          "elapsed_seconds": 0.08109659599995211,
           "error": "",
           "predicted_boxes": [
             [
@@ -9358,7 +9358,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.023793965999630018,
+          "elapsed_seconds": 0.024902606000068772,
           "error": "",
           "predicted_boxes": [
             [
@@ -9410,7 +9410,7 @@
           "mean_iou": 0.6294099281923197,
           "iou_sum": 2.5176397127692787,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.014041167999948811,
+          "elapsed_seconds": 0.01422585699992851,
           "error": "",
           "predicted_boxes": [
             [
@@ -9450,7 +9450,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.01762986899984753,
+          "elapsed_seconds": 0.018280789000073128,
           "error": "",
           "predicted_boxes": [
             [
@@ -9472,7 +9472,7 @@
           "mean_iou": 0.8885610988753143,
           "iou_sum": 5.331366593251886,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09191798900019421,
+          "elapsed_seconds": 0.08978983999986667,
           "error": "",
           "predicted_boxes": [
             [
@@ -9524,7 +9524,7 @@
           "mean_iou": 0.3532255065997397,
           "iou_sum": 1.7661275329986985,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07804082199982076,
+          "elapsed_seconds": 0.08252731799984758,
           "error": "",
           "predicted_boxes": [
             [
@@ -9570,7 +9570,7 @@
           "mean_iou": 0.7704564209991748,
           "iou_sum": 3.852282104995874,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08128345100021761,
+          "elapsed_seconds": 0.08276498499981244,
           "error": "",
           "predicted_boxes": [
             [
@@ -9616,7 +9616,7 @@
           "mean_iou": 0.6635497894061128,
           "iou_sum": 3.3177489470305637,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09001744700026393,
+          "elapsed_seconds": 0.09214010499999858,
           "error": "",
           "predicted_boxes": [
             [
@@ -9662,7 +9662,7 @@
           "mean_iou": 0.8572262471881785,
           "iou_sum": 4.286131235940892,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08921343799966053,
+          "elapsed_seconds": 0.08950453400029801,
           "error": "",
           "predicted_boxes": [
             [
@@ -9708,7 +9708,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 3.869875222816399,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.021259696000015538,
+          "elapsed_seconds": 0.023425863000284153,
           "error": "",
           "predicted_boxes": [
             [
@@ -9754,7 +9754,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07659714100009296,
+          "elapsed_seconds": 0.08134521700003461,
           "error": "",
           "predicted_boxes": [
             [
@@ -9782,7 +9782,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02429076399994301,
+          "elapsed_seconds": 0.02894275100015875,
           "error": "",
           "predicted_boxes": [
             [
@@ -9834,7 +9834,7 @@
           "mean_iou": 0.9038299008051244,
           "iou_sum": 4.519149504025622,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0484256079998886,
+          "elapsed_seconds": 0.04893305799987502,
           "error": "",
           "predicted_boxes": [
             [
@@ -9880,7 +9880,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.01914239000007001,
+          "elapsed_seconds": 0.020253973999842856,
           "error": "",
           "predicted_boxes": [
             [
@@ -9902,7 +9902,7 @@
           "mean_iou": 0.8897226771828591,
           "iou_sum": 6.228058740280015,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09151768199990329,
+          "elapsed_seconds": 0.10911524499988445,
           "error": "",
           "predicted_boxes": [
             [
@@ -9960,7 +9960,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 5.177675371223758,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08220059099994614,
+          "elapsed_seconds": 0.09604720400011502,
           "error": "",
           "predicted_boxes": [
             [
@@ -10012,7 +10012,7 @@
           "mean_iou": 0.7945494822523311,
           "iou_sum": 4.767296893513987,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08231054299994867,
+          "elapsed_seconds": 0.08353690300009475,
           "error": "",
           "predicted_boxes": [
             [
@@ -10064,7 +10064,7 @@
           "mean_iou": 0.6632680226490283,
           "iou_sum": 3.9796081358941695,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09186276500031454,
+          "elapsed_seconds": 0.09064943500015943,
           "error": "",
           "predicted_boxes": [
             [
@@ -10116,7 +10116,7 @@
           "mean_iou": 0.7503621894161825,
           "iou_sum": 4.5021731364970945,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09324775799996132,
+          "elapsed_seconds": 0.09357652900007452,
           "error": "",
           "predicted_boxes": [
             [
@@ -10168,7 +10168,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 4.643850267379679,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02225008599998546,
+          "elapsed_seconds": 0.023491351999837207,
           "error": "",
           "predicted_boxes": [
             [
@@ -10220,7 +10220,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07772077499976149,
+          "elapsed_seconds": 0.08542473399984374,
           "error": "",
           "predicted_boxes": [
             [
@@ -10248,7 +10248,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.023860090999733075,
+          "elapsed_seconds": 0.03203091900013533,
           "error": "",
           "predicted_boxes": [
             [
@@ -10300,7 +10300,7 @@
           "mean_iou": 0.8885610988753143,
           "iou_sum": 5.331366593251886,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08988644900000509,
+          "elapsed_seconds": 0.09578291300022101,
           "error": "",
           "predicted_boxes": [
             [
@@ -10352,7 +10352,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.018823473999873386,
+          "elapsed_seconds": 0.01960407899969141,
           "error": "",
           "predicted_boxes": [
             [
@@ -10374,7 +10374,7 @@
           "mean_iou": 0.8907060314970515,
           "iou_sum": 7.125648251976413,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09486987499985844,
+          "elapsed_seconds": 0.09869737200006057,
           "error": "",
           "predicted_boxes": [
             [
@@ -10438,7 +10438,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 3.451783580815839,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07782231100009085,
+          "elapsed_seconds": 0.08061634400019102,
           "error": "",
           "predicted_boxes": [
             [
@@ -10478,7 +10478,7 @@
           "mean_iou": 0.7808602697887503,
           "iou_sum": 3.1234410791550014,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07572670999979891,
+          "elapsed_seconds": 0.08275327799992738,
           "error": "",
           "predicted_boxes": [
             [
@@ -10518,7 +10518,7 @@
           "mean_iou": 0.6620285628909652,
           "iou_sum": 2.648114251563861,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08252459999994244,
+          "elapsed_seconds": 0.1187092830000438,
           "error": "",
           "predicted_boxes": [
             [
@@ -10558,7 +10558,7 @@
           "mean_iou": 0.7719117592291124,
           "iou_sum": 3.0876470369164495,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08426698499988561,
+          "elapsed_seconds": 0.09672123099971941,
           "error": "",
           "predicted_boxes": [
             [
@@ -10598,7 +10598,7 @@
           "mean_iou": 0.6829191569675999,
           "iou_sum": 2.7316766278703994,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.020789788000001863,
+          "elapsed_seconds": 0.021014506000028632,
           "error": "",
           "predicted_boxes": [
             [
@@ -10638,7 +10638,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07847361799986174,
+          "elapsed_seconds": 0.08345934299995861,
           "error": "",
           "predicted_boxes": [
             [
@@ -10666,7 +10666,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.023938108000038483,
+          "elapsed_seconds": 0.02723778100016716,
           "error": "",
           "predicted_boxes": [
             [
@@ -10718,7 +10718,7 @@
           "mean_iou": 0.9089718935183991,
           "iou_sum": 3.6358875740735965,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.2343445219999012,
+          "elapsed_seconds": 0.3554098320000776,
           "error": "",
           "predicted_boxes": [
             [
@@ -10758,7 +10758,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.021834984999713924,
+          "elapsed_seconds": 0.029086695999922085,
           "error": "",
           "predicted_boxes": [
             [
@@ -10780,7 +10780,7 @@
           "mean_iou": 0.9140468269380341,
           "iou_sum": 8.226421442442307,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09788865000018632,
+          "elapsed_seconds": 0.13873361799960549,
           "error": "",
           "predicted_boxes": [
             [
@@ -10850,7 +10850,7 @@
           "mean_iou": 0.3532255065997397,
           "iou_sum": 1.7661275329986985,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07782463900002767,
+          "elapsed_seconds": 0.1400066619999052,
           "error": "",
           "predicted_boxes": [
             [
@@ -10896,7 +10896,7 @@
           "mean_iou": 0.7704564209991748,
           "iou_sum": 3.852282104995874,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08767113400017479,
+          "elapsed_seconds": 0.09464582300006441,
           "error": "",
           "predicted_boxes": [
             [
@@ -10942,7 +10942,7 @@
           "mean_iou": 0.6635497894061128,
           "iou_sum": 3.3177489470305637,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0922660139999607,
+          "elapsed_seconds": 0.10324679299992567,
           "error": "",
           "predicted_boxes": [
             [
@@ -10988,7 +10988,7 @@
           "mean_iou": 0.7214239896088172,
           "iou_sum": 3.6071199480440863,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0860307890002332,
+          "elapsed_seconds": 0.11188892900008796,
           "error": "",
           "predicted_boxes": [
             [
@@ -11034,7 +11034,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 3.869875222816399,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.019875821999903565,
+          "elapsed_seconds": 0.03573622500016427,
           "error": "",
           "predicted_boxes": [
             [
@@ -11080,7 +11080,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07618456199998036,
+          "elapsed_seconds": 0.10568663599997308,
           "error": "",
           "predicted_boxes": [
             [
@@ -11108,7 +11108,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.023504690999743616,
+          "elapsed_seconds": 0.027652793000015663,
           "error": "",
           "predicted_boxes": [
             [
@@ -11160,7 +11160,7 @@
           "mean_iou": 0.6294099281923197,
           "iou_sum": 3.1470496409615984,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.014572157000202424,
+          "elapsed_seconds": 0.025878948999888962,
           "error": "",
           "predicted_boxes": [
             [
@@ -11206,7 +11206,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.017005101999984618,
+          "elapsed_seconds": 0.03725665199999639,
           "error": "",
           "predicted_boxes": [
             [
@@ -11228,7 +11228,7 @@
           "mean_iou": 0.8867554163110977,
           "iou_sum": 4.433777081555488,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08449700500023027,
+          "elapsed_seconds": 0.11382733299979009,
           "error": "",
           "predicted_boxes": [
             [
@@ -11274,7 +11274,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 5.177675371223758,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07921825399989757,
+          "elapsed_seconds": 0.0879917980000755,
           "error": "",
           "predicted_boxes": [
             [
@@ -11326,7 +11326,7 @@
           "mean_iou": 0.7945494822523311,
           "iou_sum": 4.767296893513987,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07826341400004821,
+          "elapsed_seconds": 0.08913245600024311,
           "error": "",
           "predicted_boxes": [
             [
@@ -11378,7 +11378,7 @@
           "mean_iou": 0.6632680226490283,
           "iou_sum": 3.9796081358941695,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08665517600002204,
+          "elapsed_seconds": 0.10117462899961538,
           "error": "",
           "predicted_boxes": [
             [
@@ -11430,7 +11430,7 @@
           "mean_iou": 0.8217115293771262,
           "iou_sum": 4.930269176262757,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08763334300010683,
+          "elapsed_seconds": 0.10406066800032931,
           "error": "",
           "predicted_boxes": [
             [
@@ -11482,7 +11482,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 4.643850267379679,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.021604628000204684,
+          "elapsed_seconds": 0.03480702599972574,
           "error": "",
           "predicted_boxes": [
             [
@@ -11534,7 +11534,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07460046500000317,
+          "elapsed_seconds": 0.1537188959996456,
           "error": "",
           "predicted_boxes": [
             [
@@ -11562,7 +11562,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02282165399992664,
+          "elapsed_seconds": 0.0283525209997606,
           "error": "",
           "predicted_boxes": [
             [
@@ -11614,7 +11614,7 @@
           "mean_iou": 0.9038299008051244,
           "iou_sum": 5.4229794048307465,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.04564876299991738,
+          "elapsed_seconds": 0.05571121899993159,
           "error": "",
           "predicted_boxes": [
             [
@@ -11666,7 +11666,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.016161159000148473,
+          "elapsed_seconds": 0.01961453400008395,
           "error": "",
           "predicted_boxes": [
             [
@@ -11688,7 +11688,7 @@
           "mean_iou": 0.8885610988753143,
           "iou_sum": 5.331366593251886,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07873933800010491,
+          "elapsed_seconds": 0.10135198600028161,
           "error": "",
           "predicted_boxes": [
             [
@@ -11740,7 +11740,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 3.451783580815839,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07680676499967376,
+          "elapsed_seconds": 0.12484254700029851,
           "error": "",
           "predicted_boxes": [
             [
@@ -11780,7 +11780,7 @@
           "mean_iou": 0.7808602697887503,
           "iou_sum": 3.1234410791550014,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07529857200006518,
+          "elapsed_seconds": 0.09159022700032438,
           "error": "",
           "predicted_boxes": [
             [
@@ -11820,7 +11820,7 @@
           "mean_iou": 0.6620285628909652,
           "iou_sum": 2.648114251563861,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07928288799985239,
+          "elapsed_seconds": 0.10145994200001951,
           "error": "",
           "predicted_boxes": [
             [
@@ -11860,7 +11860,7 @@
           "mean_iou": 0.7744445124521957,
           "iou_sum": 3.097778049808783,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08418357099981222,
+          "elapsed_seconds": 0.09578719699993599,
           "error": "",
           "predicted_boxes": [
             [
@@ -11900,7 +11900,7 @@
           "mean_iou": 0.6829191569675999,
           "iou_sum": 2.7316766278703994,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02033726099989508,
+          "elapsed_seconds": 0.02215387299975191,
           "error": "",
           "predicted_boxes": [
             [
@@ -11940,7 +11940,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07538107699974717,
+          "elapsed_seconds": 0.10285328999998455,
           "error": "",
           "predicted_boxes": [
             [
@@ -11968,7 +11968,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02416359300013937,
+          "elapsed_seconds": 0.05275254700018195,
           "error": "",
           "predicted_boxes": [
             [
@@ -12020,7 +12020,7 @@
           "mean_iou": 0.8842712336318399,
           "iou_sum": 3.5370849345273596,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08294628800013015,
+          "elapsed_seconds": 0.13153469700000642,
           "error": "",
           "predicted_boxes": [
             [
@@ -12060,7 +12060,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.018405070999961026,
+          "elapsed_seconds": 0.02140746199984278,
           "error": "",
           "predicted_boxes": [
             [
@@ -12082,7 +12082,7 @@
           "mean_iou": 0.8897226771828591,
           "iou_sum": 6.228058740280015,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08673255400026392,
+          "elapsed_seconds": 0.12483804899966344,
           "error": "",
           "predicted_boxes": [
             [
@@ -12140,7 +12140,7 @@
           "mean_iou": 0.3532255065997397,
           "iou_sum": 1.7661275329986985,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0771083979998366,
+          "elapsed_seconds": 0.14085877900015475,
           "error": "",
           "predicted_boxes": [
             [
@@ -12186,7 +12186,7 @@
           "mean_iou": 0.7704564209991748,
           "iou_sum": 3.852282104995874,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07654391200003374,
+          "elapsed_seconds": 0.08804742899974372,
           "error": "",
           "predicted_boxes": [
             [
@@ -12232,7 +12232,7 @@
           "mean_iou": 0.6635497894061128,
           "iou_sum": 3.3177489470305637,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08395192400030282,
+          "elapsed_seconds": 0.09725983900034407,
           "error": "",
           "predicted_boxes": [
             [
@@ -12278,7 +12278,7 @@
           "mean_iou": 0.8183015985962341,
           "iou_sum": 4.09150799298117,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08379328000000896,
+          "elapsed_seconds": 0.09933549800007313,
           "error": "",
           "predicted_boxes": [
             [
@@ -12324,7 +12324,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 3.869875222816399,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.019725060999917332,
+          "elapsed_seconds": 0.025415565999992396,
           "error": "",
           "predicted_boxes": [
             [
@@ -12370,7 +12370,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07115278399987801,
+          "elapsed_seconds": 0.08863483400000405,
           "error": "",
           "predicted_boxes": [
             [
@@ -12398,7 +12398,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.022153412000079697,
+          "elapsed_seconds": 0.027552942999591323,
           "error": "",
           "predicted_boxes": [
             [
@@ -12450,7 +12450,7 @@
           "mean_iou": 0.9050498011748145,
           "iou_sum": 4.525249005874072,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.20837135499959913,
+          "elapsed_seconds": 0.25370853599997645,
           "error": "",
           "predicted_boxes": [
             [
@@ -12496,7 +12496,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0217454259995975,
+          "elapsed_seconds": 0.027043357999900763,
           "error": "",
           "predicted_boxes": [
             [
@@ -12518,7 +12518,7 @@
           "mean_iou": 0.8907060314970515,
           "iou_sum": 7.125648251976413,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08769136799992339,
+          "elapsed_seconds": 0.10411828099995546,
           "error": "",
           "predicted_boxes": [
             [
@@ -12582,7 +12582,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 5.177675371223758,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.0785199450001528,
+          "elapsed_seconds": 0.08988889900001595,
           "error": "",
           "predicted_boxes": [
             [
@@ -12634,7 +12634,7 @@
           "mean_iou": 0.7945494822523311,
           "iou_sum": 4.767296893513987,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07964806800009683,
+          "elapsed_seconds": 0.0942715619999035,
           "error": "",
           "predicted_boxes": [
             [
@@ -12686,7 +12686,7 @@
           "mean_iou": 0.6632680226490283,
           "iou_sum": 3.9796081358941695,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08982535899986033,
+          "elapsed_seconds": 0.11604712700000164,
           "error": "",
           "predicted_boxes": [
             [
@@ -12738,7 +12738,7 @@
           "mean_iou": 0.8332126745142558,
           "iou_sum": 4.9992760470855355,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08773165299999164,
+          "elapsed_seconds": 0.14629433399977643,
           "error": "",
           "predicted_boxes": [
             [
@@ -12790,7 +12790,7 @@
           "mean_iou": 0.7739750445632798,
           "iou_sum": 4.643850267379679,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.01988649799977793,
+          "elapsed_seconds": 0.03563590999965527,
           "error": "",
           "predicted_boxes": [
             [
@@ -12842,7 +12842,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07121333800023422,
+          "elapsed_seconds": 0.11113967099981892,
           "error": "",
           "predicted_boxes": [
             [
@@ -12870,7 +12870,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02178207700035273,
+          "elapsed_seconds": 0.03050502599990068,
           "error": "",
           "predicted_boxes": [
             [
@@ -12922,7 +12922,7 @@
           "mean_iou": 0.6294099281923197,
           "iou_sum": 3.7764595691539182,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.014556364999862126,
+          "elapsed_seconds": 0.019314773000132845,
           "error": "",
           "predicted_boxes": [
             [
@@ -12974,7 +12974,7 @@
           "mean_iou": 0.823632538569425,
           "iou_sum": 0.823632538569425,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.015513906000251154,
+          "elapsed_seconds": 0.020956565999767918,
           "error": "",
           "predicted_boxes": [
             [
@@ -12996,7 +12996,7 @@
           "mean_iou": 0.9140468269380341,
           "iou_sum": 8.226421442442307,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08865762599998561,
+          "elapsed_seconds": 0.13199490799979685,
           "error": "",
           "predicted_boxes": [
             [
@@ -13066,7 +13066,7 @@
           "mean_iou": 0.8629458952039597,
           "iou_sum": 3.451783580815839,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.07148536600016087,
+          "elapsed_seconds": 0.09473334099993735,
           "error": "",
           "predicted_boxes": [
             [
@@ -13106,7 +13106,7 @@
           "mean_iou": 0.7808602697887503,
           "iou_sum": 3.1234410791550014,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.06940403499993408,
+          "elapsed_seconds": 0.10368729199990412,
           "error": "",
           "predicted_boxes": [
             [
@@ -13146,7 +13146,7 @@
           "mean_iou": 0.6620285628909652,
           "iou_sum": 2.648114251563861,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08326402800003052,
+          "elapsed_seconds": 0.10964170800025386,
           "error": "",
           "predicted_boxes": [
             [
@@ -13186,7 +13186,7 @@
           "mean_iou": 0.7727302250403771,
           "iou_sum": 3.0909209001615086,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.09030908199974874,
+          "elapsed_seconds": 0.1661123960002442,
           "error": "",
           "predicted_boxes": [
             [
@@ -13226,7 +13226,7 @@
           "mean_iou": 0.6829191569675999,
           "iou_sum": 2.7316766278703994,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.021355331999984628,
+          "elapsed_seconds": 0.03136416799998187,
           "error": "",
           "predicted_boxes": [
             [
@@ -13266,7 +13266,7 @@
           "mean_iou": 0.9220708910599621,
           "iou_sum": 1.8441417821199242,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.08057571300014388,
+          "elapsed_seconds": 0.09510242699980154,
           "error": "",
           "predicted_boxes": [
             [
@@ -13294,7 +13294,7 @@
           "mean_iou": 0.8965062111801242,
           "iou_sum": 5.379037267080745,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.02374125799997273,
+          "elapsed_seconds": 0.027701423000053182,
           "error": "",
           "predicted_boxes": [
             [
@@ -13346,7 +13346,7 @@
           "mean_iou": 0.9038299008051244,
           "iou_sum": 3.6153196032204975,
           "right_to_left_order": true,
-          "elapsed_seconds": 0.045424181999806024,
+          "elapsed_seconds": 0.057610581000062666,
           "error": "",
           "predicted_boxes": [
             [
@@ -13379,8 +13379,8 @@
     }
   ],
   "summary": {
-    "mean_elapsed_seconds": 7.001483045666798,
-    "mean_peak_rss_mb": 158.79817708333334,
+    "mean_elapsed_seconds": 8.982299186666447,
+    "mean_peak_rss_mb": 158.87369791666666,
     "peak_rss_available": true,
     "mean_column_recall": 1.0,
     "mean_false_positive_rate": 0.0,

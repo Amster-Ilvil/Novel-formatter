@@ -2,9 +2,9 @@
 
 ## Result
 
-The optimized detector eliminates synthetic tilted-layout false positives without reducing recall. Overall results changed from 9.74% to 0% false positives and from 0.782 to 0.802 mean matched IoU; recall and right-to-left order stayed at 100%, with no failed pages. Mean geometry/load time was 7.48 s before and 7.00 s after per 100-page run, but trial ranges overlap (7.14–7.94 s and 6.47–7.99 s); no reliable speedup is claimed.
+The optimized detector eliminates synthetic tilted-layout false positives without reducing recall. Overall results changed from 9.74% to 0% false positives and from 0.782 to 0.802 mean matched IoU; recall and right-to-left order stayed at 100%, with no failed pages. Mean geometry/load time was 7.48 s before and 8.98 s after per 100-page run; the optimized trial range was 8.19–10.46 s. This run does not show a speedup, and the benchmark does not include OCR model inference.
 
-| Metric (mean of 3 runs) | `main` `777e19d` | Branch `52996f0` |
+| Metric (mean of 3 runs) | `main` `777e19d` | Branch `610dff0` |
 | --- | ---: | ---: |
 | Pages per run | 100 | 100 |
 | Column recall | 100.00% | 100.00% |
@@ -12,8 +12,8 @@ The optimized detector eliminates synthetic tilted-layout false positives withou
 | Matched column IoU | 0.782 | 0.802 |
 | Right-to-left order | 100.00% | 100.00% |
 | Failed pages | 0 / 100 | 0 / 100 |
-| Geometry + image-load time | 7.48 s | 7.00 s |
-| Peak RSS | 158.51 MB | 158.80 MB |
+| Geometry + image-load time | 7.48 s | 8.98 s |
+| Peak RSS | 158.51 MB | 158.87 MB |
 
 False-positive rate is `(predicted columns − matched columns) / predicted columns`. A prediction matches a ground-truth column at IoU ≥ 0.25. All runs used the same deterministic 100-page generated suite, with 10 pages each for single, multi, sparse, partial, tilted, noise, thin-stroke, edge, crowded, and resolution scenarios. The suite is seeded from the repository's OCR self-test asset; no user pages, model weights, or credentials are included.
 
@@ -34,7 +34,7 @@ False-positive rate is `(predicted columns − matched columns) / predicted colu
 
 ## Cache and batch-path measurements
 
-The cache benchmark processes 454 synthetic crop keys per trial, three trials per revision. `main` measured 15.39 ms mean writes, 7.55 ms cold lookups, 6.47 ms warm lookups, and 66.96 MB peak RSS. The branch measured 15.18 ms, 7.69 ms, 6.39 ms, and 67.33 MB respectively; all 454 entries were found. These small differences are within short-run variability, so no cache-throughput improvement is claimed.
+The cache benchmark processes 454 synthetic crop keys per trial, three trials per revision. `main` measured 15.39 ms mean writes, 7.55 ms cold lookups, 6.47 ms warm lookups, and 66.96 MB peak RSS. The branch measured 15.93 ms, 7.83 ms, 6.86 ms, and 67.30 MB respectively; all 454 entries were found. No cache-throughput improvement is claimed.
 
 The geometry benchmark measures image loading and column detection only. Neither cache nor geometry benchmark invokes an OCR model. Paddle batch failure recovery, bounded crop submission/cancellation, cache invalidation, and cancellation state are covered by unit tests, but no real model batch throughput or full-volume OCR memory benchmark was possible without the model runtimes and weights.
 
