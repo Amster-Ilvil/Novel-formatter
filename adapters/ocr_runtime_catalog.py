@@ -112,7 +112,7 @@ _DEEP_IMPORTS = {
     "paddle_vl": "import paddle, paddleocr, paddlex",
     "ndlocr_lite": "import onnxruntime, cv2, yaml",
     "findtext_centernet_ruby": "import numpy, huggingface_hub, onnxruntime; from PIL import Image",
-    "hayai_ocr_supernova": "import onnxruntime, numpy, tokenizers; from PIL import Image",
+    "hayai_ocr_supernova": "import onnxruntime, numpy, tokenizers; from PIL import Image; assert callable(getattr(tokenizers.Tokenizer, 'decode', None))",
     "manga_48px": "import torch, einops; from PIL import Image",
 }
 _PROBE_CACHE: dict[tuple[str, bool], RuntimeProbe] = {}
@@ -298,7 +298,7 @@ def _environment_installed(component_id: str, *, deep: bool = False) -> tuple[bo
         from adapters.hayai_ocr_adapter import _onnx_effective_python
         python, python_source = _onnx_effective_python()
         if python is None:
-            return False, ("Hayai ONNX 指定的 Python 环境不可用" if python_source == "invalid-explicit"
+            return False, ("Hayai ONNX 指定的 Python 环境不可用（检查 Tokenizer.decode；建议 tokenizers 0.22.2）" if python_source == "invalid-explicit"
                            else "缺少 Hayai ONNX Runtime 环境或依赖")
         return True, f"Hayai ONNX Runtime 环境已验证（{python_source}: {python}）"
     if python is None:

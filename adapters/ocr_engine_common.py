@@ -793,7 +793,7 @@ def run_ocr_engine(
                     "preserve_empty_ocr_column", "preserve_ocr_item",
                     "column_manual_placeholder", "column_ocr_attempts",
                     "column_detection_failed", "column_count_unverified",
-                    "column_detector_mode", "column_detector_version",
+                    "column_detector_mode", "column_detector_version", "column_deskew",
                     "column_detection_error",
                     "column_ocr_failure_reason", "column_ocr_selected_variant",
                     "column_ocr_preprocess_used", "column_ocr_candidate_conflict",

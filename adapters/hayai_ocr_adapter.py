@@ -40,6 +40,10 @@ HAYAI_ONNX_REVISION = "22f62c732573c18a5d8cc4c19fd6caab8e93178b"
 SUPERNOVA_RUNTIME_VERSION = f"v2.7-supernova-onnx-int8@{HAYAI_ONNX_REVISION}"
 WORKER_SCRIPT = Path(__file__).parent / "hayai_ocr_worker.py"
 HAYAI_ONNX_MAX_NUM_PATCHES = 256
+# tokenizers 1.0.1 imports successfully but removes Tokenizer.decode.
+HAYAI_TOKENIZERS_SPEC = "tokenizers>=0.22.2,<1"
+HAYAI_RUNTIME_MARKER = ("import onnxruntime, numpy, tokenizers; from PIL import Image; "
+                        "assert callable(getattr(tokenizers.Tokenizer, 'decode', None)), 'tokenizers.Tokenizer.decode missing'")
 
 
 def _normalise_backend(value: str | None) -> str:
@@ -96,8 +100,7 @@ def _probe_onnx_runtime(python: Path) -> bool:
     if not python.is_file():
         return False
     marker = (
-        "import sys; assert (3,10) <= sys.version_info[:2] <= (3,14); "
-        "import onnxruntime, numpy, tokenizers; from PIL import Image"
+        "import sys; assert (3,10) <= sys.version_info[:2] <= (3,14); " + HAYAI_RUNTIME_MARKER
     )
     try:
         return subprocess.run(
@@ -132,12 +135,12 @@ def _setup_onnx_venv(*, verbose: bool = True) -> Path:
             print(f"[Hayai v2.7 ONNX INT8] reuse {source} runtime: {python}", flush=True)
         return python
     if source == "invalid-explicit":
-        raise RuntimeError("Hayai ONNX 指定的 Python 环境不可用")
+        raise RuntimeError("Hayai ONNX 指定的 Python 环境不可用：需 onnxruntime、numpy、Pillow 及具备 Tokenizer.decode 的 tokenizers（建议 0.22.2）")
     from adapters.ndlocr_lite_adapter import VENV_DIR
     return ensure_venv(
         VENV_DIR, label="NDLOCR-Lite 2.0 / Hayai ONNX INT8",
-        marker_code="import onnxruntime, numpy, tokenizers; from PIL import Image",
-        packages=["onnxruntime>=1.23,<2", "numpy>=2.0", "Pillow", "tokenizers"],
+        marker_code=HAYAI_RUNTIME_MARKER,
+        packages=["onnxruntime>=1.23,<2", "numpy>=2.0", "Pillow", HAYAI_TOKENIZERS_SPEC],
         verbose=verbose, min_minor=10, max_minor=14,
     )
 

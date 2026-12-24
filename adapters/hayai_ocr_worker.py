@@ -156,6 +156,9 @@ class _HayaiONNXRecognizer:
         if str(model_dir) not in sys.path:
             sys.path.insert(0, str(model_dir))
         from inference_onnx import HayaiONNXPipeline
+        from tokenizers import Tokenizer
+        if not callable(getattr(Tokenizer, "decode", None)):
+            raise RuntimeError("Hayai requires tokenizers.Tokenizer.decode; install tokenizers>=0.22.2,<1")
 
         self.model_dir = model_dir
         self.max_num_patches = max(1, int(max_num_patches or 256))

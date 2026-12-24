@@ -389,7 +389,7 @@ def _run_ocr_impl(
                 # Column transport is part of the effective implementation
                 # whenever any physical-column path can be used.
                 if engine_id == "gemini_ocr" or multi_role_enabled or self._column_split_check.isChecked():
-                    files.append(source_root / "adapters" / "column_ocr_adapter.py")
+                    files.extend([source_root / "adapters" / "column_ocr_adapter.py", source_root / "adapters" / "page_deskew.py"])
                 if engine_id == "hayai_ocr":
                     files.append(source_root / "adapters" / "vertical_crop_segments.py")
                 adapter_impl = project_manager.implementation_fingerprint(files)

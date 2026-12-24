@@ -97,7 +97,7 @@ def _recognizer_viewport_mode(recognition_engine: str) -> str:
     mode = get_ocr_engine_profile(recognition_engine).viewport_mode
     return "compact" if mode in {"compact", "line", "short_block"} else "context"
 
-COLUMN_DETECTOR_VERSION = "component-geometry-v38-coherent-tilt-chain"
+COLUMN_DETECTOR_VERSION = "component-geometry-v39-global-deskew-optin"
 LEGACY_COLUMN_TRANSPORT_VERSION = "shared-geometry-model-transport-v5-isolated-scan-tail"
 CANONICAL_COLUMN_TRANSPORT_VERSION = "shared-geometry-model-transport-v9-local-slot"
 CANONICAL_SENTENCE_TRANSPORT_VERSION = "canonical-multicolumn-sentence-v53-role2+local-slot-v2"
@@ -10688,6 +10688,7 @@ def run(
     column_sentence_context_strategy: str = "full",
     column_sentence_global_merged_box_reocr: bool = False,
     column_compact_primary_transport: bool = False,
+    column_global_deskew: bool = False,
     column_rescue_policy: str = "adaptive",
     column_ndlocr_page_batch: bool = True,
     column_ndlocr_page_mode: str = "hybrid",
@@ -10752,19 +10753,117 @@ def run(
     )
 
     def worker_fn(ocr_paths, cancel_check):
-        yield from _iter_column_pages(
-            list(ocr_paths),
-            recognition_engine=recognition_engine,
-            sensitivity=column_sensitivity,
-            padding_percent=column_padding_percent,
-            strict=bool(strict_column_validation),
-            shortcut_name=shortcut_name,
-            max_columns=max_columns,
-            cancel_check=cancel_check,
-            verbose=verbose,
-            phase_callback=phase_callback,
-            engine_options=runtime_engine_options,
-        )
+        # Working-copy deskew must enclose the entire column pipeline: detection,
+        # canonical crops, NDLOCR page routing and rescues all consume the same
+        # corrected canvas. Only the outer worker's outputs return to originals.
+        enabled = bool(runtime_engine_options.get("column_global_deskew", column_global_deskew))
+        opts = dict(runtime_engine_options)
+        opts.pop("column_global_deskew", None)
+        def inner(paths, options):
+            return _iter_column_pages(
+                list(paths), recognition_engine=recognition_engine,
+                sensitivity=column_sensitivity, padding_percent=column_padding_percent,
+                strict=bool(strict_column_validation), shortcut_name=shortcut_name,
+                max_columns=max_columns, cancel_check=cancel_check, verbose=verbose,
+                phase_callback=phase_callback, engine_options=options,
+            )
+        # Current direct/manual masked pixel and sparse replay contracts assume
+        # an unchanged canvas. Do not silently reinterpret an old selection.
+        if (not enabled or opts.get("column_preserve_body_pixels")
+                or opts.get("column_capture_ruby_candidates")
+                or opts.get("column_target_ids") is not None
+                or opts.get("column_seed_results")
+                or opts.get("column_sentence_target_ids") is not None
+                or opts.get("column_sentence_target_groups") is not None
+                or opts.get("column_assume_single_column") is True):
+            yield from inner(ocr_paths, opts)
+            return
+        from adapters.page_deskew import DESKEW_VERSION, corrected_page, map_column, map_item
+        from PIL import __version__ as pil_version
+        # Namespace all disk artifacts. Corrected pages are keyed by immutable
+        # source content and the actual transform (not by a mutable filename).
+        with tempfile.TemporaryDirectory(prefix="novel_formatter_deskew_") as tmp:
+            shared = opts.get("column_shared_prepare_dir")
+            root = Path(tmp)
+            if shared:
+                root = Path(shared) / DESKEW_VERSION
+            root.mkdir(parents=True, exist_ok=True)
+            paths = []
+            reverse = {}
+            transforms = {}
+            decisions = {}
+            started = time.perf_counter()
+            for path in ocr_paths:
+                if cancel_check is not None and cancel_check():
+                    break
+                target = path
+                tx = None
+                try:
+                    with Image.open(path) as source:
+                        corrected, tx = corrected_page(source, opts.get("column_fixed_region_rect"))
+                        if tx.applied:
+                            try:
+                                key = hashlib.sha256(json.dumps({
+                                    "version": DESKEW_VERSION, "source": _file_sha256(path),
+                                    "path": str(path), "angle": tx.angle,
+                                    "size": tx.corrected_size, "region": opts.get("column_fixed_region_rect"),
+                                    "pillow": pil_version,
+                                }, sort_keys=True).encode()).hexdigest()
+                                import io
+                                payload = io.BytesIO()
+                                corrected.save(payload, format="PNG")
+                                data = payload.getvalue()
+                                digest = hashlib.sha256(data).hexdigest()
+                                target_file = root / f"{key}-{digest}.png"
+                                # Check bytes, not merely file presence. A
+                                # truncated/corrupt working image must be rebuilt.
+                                if (not target_file.exists() or _file_sha256(target_file) != digest):
+                                    with tempfile.NamedTemporaryFile(dir=root, suffix=".png", delete=False) as f:
+                                        staging = Path(f.name)
+                                    try:
+                                        staging.write_bytes(data)
+                                        os.replace(staging, target_file)
+                                    finally:
+                                        staging.unlink(missing_ok=True)
+                                target = str(target_file)
+                            finally:
+                                corrected.close()
+                except (OSError, ValueError, RuntimeError):
+                    target, tx = path, None
+                paths.append(target)
+                reverse[target] = path
+                reason = tx.reason if tx is not None else "preprocess_error"
+                decisions[reason] = decisions.get(reason, 0) + 1
+                if tx is not None and tx.applied and target != path:
+                    transforms[target] = tx
+            if not paths:
+                return
+            callback = opts.get("column_preview_callback")
+            if callable(callback):
+                def preview(path, columns, stage):
+                    tx = transforms.get(path)
+                    callback(reverse.get(path, path),
+                             [map_column(c, tx) for c in columns] if tx else columns, stage)
+                opts["column_preview_callback"] = preview
+            if shared:
+                # Even unchanged pages must not accidentally reuse an older
+                # opt-out geometry namespace during a mixed corrected run.
+                opts["column_shared_prepare_dir"] = str(root / "prepare")
+            for key in ("column_shared_variant_dir", "column_shared_sentence_dir"):
+                if opts.get(key):
+                    opts[key] = str(Path(opts[key]) / DESKEW_VERSION)
+            opts["column_segment_cache_runtime_id"] = str(opts.get("column_segment_cache_runtime_id", "")) + ":" + DESKEW_VERSION
+            if verbose:
+                print(f"🔄 自动纠偏：{len(transforms)}/{len(paths)} 页，未通过置信度或区域约束的页面保持原样：{decisions}", flush=True)
+            if callable(performance_callback):
+                try:
+                    performance_callback("column_global_deskew", time.perf_counter()-started,
+                        {"pages": len(paths), "corrected": len(transforms), "reasons": decisions, "version": DESKEW_VERSION})
+                except Exception:
+                    pass
+            for path, blocks, error in inner(paths, opts):
+                tx = transforms.get(path)
+                yield reverse.get(path, path), ([map_item(item, tx) for item in blocks] if tx and blocks else blocks), error
 
     return run_ocr_engine(
         worker_fn,

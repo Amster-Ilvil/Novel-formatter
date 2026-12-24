@@ -519,6 +519,7 @@ class OCRTab(QWidget):
         scan_mode = getattr(self, "_ruby_scan_mode_combo", None)
         if scan_mode is not None:
             scan_mode.setEnabled(bool(checked) and not bool(getattr(getattr(self, "_findtext_body_check", None), "isChecked", lambda: False)()))
+        self._refresh_deskew_eligibility()
         # Deliberately do not call _on_column_cleanup_control_changed() here.
         # Ruby preservation is orthogonal to the user's normal-OCR cleanup
         # profile and must not turn the ordinary Ruby filter on/off.
@@ -573,6 +574,7 @@ class OCRTab(QWidget):
             "multi_sentence_speed": "role_scheduler",
             "column_split": checked("_column_split_check"),
             "column_require_frame": checked("_column_require_frame_check", True),
+            "column_global_deskew": checked("_column_deskew_check", False),
             "column_isolation_mode": combo_data("_column_isolation_mode_combo", "mask"),
             "column_sensitivity": int_value("_column_sensitivity_spin", 55),
             "column_padding_percent": int_value("_column_padding_spin", 10),
@@ -714,6 +716,7 @@ class OCRTab(QWidget):
                 "column_split": False,
                 "column_require_frame": True,
                 "column_isolation_mode": "mask",
+                "column_global_deskew": False,
                 "column_sensitivity": 55,
                 "column_padding_percent": 10,
                 "strict_column_validation": True,
@@ -997,6 +1000,7 @@ class OCRTab(QWidget):
             ("_multi_parallel_first_check", "multi_parallel_first", False),
             ("_column_split_check", "column_split", False),
             ("_column_require_frame_check", "column_require_frame", True),
+            ("_column_deskew_check", "column_global_deskew", False),
             ("_preserve_ruby_check", "preserve_ruby", False),
             ("_findtext_body_check", "findtext_body", False),
             ("_column_ruby_filter_check", "column_auto_filter_ruby", True),
@@ -1629,6 +1633,7 @@ class OCRTab(QWidget):
                     "极窄的已裁单列图会自动按单列处理，不会再被拆成多个假列。"
                 )
         self._refresh_column_frame_eligibility()
+        self._refresh_deskew_eligibility()
         # Keep the column-settings panel available for multi-model geometry
         # parameters without changing the single-model checkbox state.
         column_settings = getattr(self, "_column_settings_widget", None)
@@ -1747,6 +1752,27 @@ class OCRTab(QWidget):
             reset_btn.setEnabled(self._column_preprocess_customized)
         self._update_ruby_cleanup_state()
 
+    def _deskew_disabled_reason(self) -> str:
+        checked = lambda name: bool(getattr(getattr(self, name, None), "isChecked", lambda: False)())
+        if checked("_multi_ocr_check"):
+            return "多模型共享分列/定向复核尚不支持纠偏"
+        if not checked("_column_split_check"):
+            return "请先开启单模型日文物理分列"
+        if checked("_preserve_ruby_check"):
+            return "独立 Ruby 识别要求原页坐标，请关闭 Ruby 保留后再启用"
+        if not checked("_column_ruby_filter_check") and not checked("_column_fragment_filter_check"):
+            return "原像素保留模式与旋转不兼容，请启用正文/Ruby过滤"
+        return ""
+
+    def _refresh_deskew_eligibility(self) -> None:
+        widget = getattr(self, "_column_deskew_check", None)
+        if widget is None:
+            return
+        reason = self._deskew_disabled_reason()
+        widget.setEnabled(not bool(reason))
+        widget.setText("自动纠偏（实验性，严格置信度）" + (f" · {reason}" if reason else ""))
+        widget.setToolTip(reason or "仅单模型完整分列：有充分全局倾斜证据才旋转临时图；原图不变，OCR 框回映原图。固定区域有截字风险时保持原图。")
+
     def _update_ruby_cleanup_state(self, *_args):
         combo = getattr(self, "_column_ruby_strength_combo", None)
         ruby = getattr(self, "_column_ruby_filter_check", None)
@@ -1771,6 +1797,7 @@ class OCRTab(QWidget):
                 checkbox.setEnabled(state.cleanup_controls_enabled)
         if combo is not None:
             combo.setEnabled(state.cleanup_strength_enabled)
+        self._refresh_deskew_eligibility()
 
     def _on_column_split_toggled(self, enabled: bool):
         from adapters.ocr_profiles import get_ocr_profile
@@ -2772,6 +2799,7 @@ class OCRTab(QWidget):
             "column_smart_crop": smart_crop,
             "column_ruby_strength": strength,
             "column_isolation_mode": isolation_mode,
+            "column_global_deskew": bool(getattr(getattr(self, "_column_deskew_check", None), "isChecked", lambda: False)()) and not self._deskew_disabled_reason(),
             "column_preserve_body_pixels": preserve_body_pixels,
             # Geometry telemetry is strictly tied to the explicit Ruby feature.
             # OFF runs skip it entirely and therefore follow the original OCR
@@ -2825,6 +2853,7 @@ class OCRTab(QWidget):
         # exactly once so every model sees the same selected preprocessing.
         for key in (
             "column_detector_mode",
+            "column_global_deskew",
             "column_input_profile",
             "column_auto_filter_ruby",
             "column_filter_fragments",

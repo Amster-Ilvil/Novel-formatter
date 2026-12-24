@@ -625,7 +625,21 @@ class OCRPreviewController:
                     crop_rect=crop_rect,
                     out_dir=temp_dir,
                 )
-                with Image.open(cropped_path) as opened_for_size:
+                runtime = self._column_runtime_options_snapshot()
+                deskew_result = None
+                working_path = cropped_path
+                if (runtime.get("column_global_deskew")
+                        and not getattr(getattr(self, "_multi_ocr_check", None), "isChecked", lambda: False)()
+                        and not runtime.get("column_preserve_body_pixels")
+                        and not runtime.get("column_capture_ruby_candidates")):
+                    from adapters.page_deskew import corrected_page
+                    with Image.open(cropped_path) as original:
+                        corrected, deskew_result = corrected_page(original, crop_rect)
+                        if deskew_result.applied:
+                            working_path = str(Path(temp_dir) / "deskew_preview.png")
+                            corrected.save(working_path)
+                            corrected.close()
+                with Image.open(working_path) as opened_for_size:
                     cropped_size = opened_for_size.size
                 # During/after OCR, reuse the exact physical slots painted on the
                 # visible retained page.  This makes the dialog, mask and live
@@ -636,6 +650,7 @@ class OCRPreviewController:
                     columns
                     and retained_stage in {"split", "recognition"}
                     and retained_detector_version == COLUMN_DETECTOR_VERSION
+                    and not (deskew_result and deskew_result.applied)
                 )
                 native_strips = []
                 if auto_engine:
@@ -644,7 +659,7 @@ class OCRPreviewController:
                     from adapters.column_ocr_adapter import _prepare_page_crops, transport_profile_id
                     runtime = self._column_runtime_options_snapshot()
                     _, columns, native_strips, error = _prepare_page_crops(
-                        0, str(source_path), Path(temp_dir),
+                        0, str(working_path if deskew_result and deskew_result.applied else source_path), Path(temp_dir),
                         sensitivity=runtime["column_sensitivity"],
                         padding_percent=runtime["column_padding_percent"],
                         max_columns=max(16, min(160, int(runtime.get("column_detection_max_columns", 80) or 80))),
@@ -664,7 +679,7 @@ class OCRPreviewController:
                         return
                 elif not reused_live_columns:
                     columns = detect_vertical_columns(
-                        cropped_path,
+                        working_path,
                         sensitivity=self._column_sensitivity_spin.value(),
                         padding_percent=self._column_padding_spin.value(),
                         fixed_region_rect=crop_rect,
@@ -678,7 +693,7 @@ class OCRPreviewController:
                         _tr_ui("当前固定区域没有检测到稳定竖列。请重新框选纯正文区域，或提高分列灵敏度。"),
                     )
                     return
-                with Image.open(cropped_path) as src:
+                with Image.open(working_path) as src:
                     source = src.convert("RGB")
                 annotated = source.copy()
                 draw = ImageDraw.Draw(annotated)
@@ -810,6 +825,8 @@ class OCRPreviewController:
                 if reused_live_columns
                 else "当前页尚无实时分列结果，已按现有参数重新检测；"
             )
+            if deskew_result and deskew_result.applied:
+                sync_note = f"本预览使用临时纠偏图（{deskew_result.angle:+.1f}°）；原页不变，OCR 输出框会回映原图。"
             info = QLabel()
             info.setWordWrap(True)
             info.setStyleSheet(f"color: {MUTED}; padding: 6px;")
@@ -845,7 +862,7 @@ class OCRPreviewController:
                 info.setText(
                     _trf_ui(
                         "页面：{page_name}。{sync_note}"
-                        "左侧虚线为检测框，实线为 OCR 输入原像素范围，共 {column_count} 列。\n"
+                        "左侧虚线为检测框，实线为 OCR 输入图的有效范围，共 {column_count} 列。\n"
                         "右侧为当前列的实际输入：{mode_label}，尺寸 {width}×{height}。",
                         page_name=page_name,
                         sync_note=sync_note,

@@ -49,6 +49,10 @@ def build_runtime_snapshot(
         # Multi-model has its own transport policy.  Never mutate the checkbox,
         # persisted single-model preference, or the dict returned by the view.
         column_runtime["column_isolation_mode"] = "mask"
+        # Multi-model structure prewarm and selective retries do not yet share
+        # an affine working-page contract. Never mix corrected and original slots.
+        if column_runtime.get("column_global_deskew"):
+            column_runtime["column_global_deskew"] = False
 
     plan = OcrRunPlan.capture(
         inputs=inputs,

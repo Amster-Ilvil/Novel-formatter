@@ -468,13 +468,13 @@ def setup_venv(verbose: bool = True) -> tuple[Path, Path]:
     if local_source is not None and not _runtime_assets_ready(local_source):
         raise RuntimeError("NDLOCR-Lite 本地源码、配置或四个识别/检测权重不完整；拒绝混用其它目录。")
     if explicit_python:
-        candidate = Path(explicit_python).expanduser().resolve()
+        candidate = Path(explicit_python).expanduser().absolute()  # keep venv launcher symlink
         if not candidate.is_file():
             raise RuntimeError(f"NOVEL_FORMATTER_NDLOCR_PYTHON 不存在：{candidate}")
         source = local_source or _download_source(verbose=verbose)
         return candidate, source
     if local_source is not None and _current_interpreter_ready():
-        return Path(sys.executable).resolve(), local_source
+        return Path(sys.executable).absolute(), local_source
     if offline:
         # GUI Python need not contain ONNX dependencies. Reuse the installed
         # isolated interpreter without invoking pip or replacing the runtime.
