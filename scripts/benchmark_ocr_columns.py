@@ -32,6 +32,11 @@ def _box_iou(a: list[int], b: list[int]) -> float:
     return intersection / union if union else 0.0
 
 
+def _mean_optional(values) -> float | None:
+    available = [float(value) for value in values if value is not None]
+    return statistics.mean(available) if available else None
+
+
 def _score_page(predicted: list[list[int]], expected: list[list[int]]) -> dict:
     pairs = sorted(
         ((_box_iou(p, e), pi, ei) for pi, p in enumerate(predicted) for ei, e in enumerate(expected)),
@@ -139,8 +144,13 @@ def _worker(manifest_path: Path) -> dict:
             "elapsed_seconds": sum(row["elapsed_seconds"] for row in rows),
         }
 
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss if resource is not None else None
-    peak_rss_mb = (rss / (1024 * 1024) if platform.system() == "Darwin" else rss / 1024) if rss is not None else None
+    peak_rss_mb = None
+    if resource is not None:
+        try:
+            rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            peak_rss_mb = rss / (1024 * 1024) if platform.system() == "Darwin" else rss / 1024
+        except (AttributeError, OSError):
+            pass
     return {
         "pages": len(manifest),
         "elapsed_seconds": time.perf_counter() - started,
@@ -205,7 +215,8 @@ def main() -> int:
             "trials": trials,
             "summary": {
                 "mean_elapsed_seconds": statistics.mean(t["elapsed_seconds"] for t in trials),
-                "mean_peak_rss_mb": statistics.mean(t["peak_rss_mb"] for t in trials),
+                "mean_peak_rss_mb": _mean_optional(t["peak_rss_mb"] for t in trials),
+                "peak_rss_available": any(t["peak_rss_mb"] is not None for t in trials),
                 "mean_column_recall": statistics.mean(t["metrics"]["column_recall"] for t in trials),
                 "mean_false_positive_rate": statistics.mean(t["metrics"]["false_positive_rate"] for t in trials),
                 "mean_matched_iou": statistics.mean(t["metrics"]["mean_matched_iou"] for t in trials),

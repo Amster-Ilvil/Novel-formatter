@@ -34,7 +34,10 @@ from core.runtime_task_state import RuntimeTaskRegistry
 from models.document import Block, BlockType, BoundingBox, UnifiedDocument
 from ocr_synthetic_pages import make_page, SCENARIOS
 from scripts.benchmark_ocr_cache import DEFAULT_OUTPUT as CACHE_BENCHMARK_DEFAULT_OUTPUT
-from scripts.benchmark_ocr_columns import DEFAULT_OUTPUT as COLUMN_BENCHMARK_DEFAULT_OUTPUT
+from scripts.benchmark_ocr_columns import (
+    DEFAULT_OUTPUT as COLUMN_BENCHMARK_DEFAULT_OUTPUT,
+    _mean_optional,
+)
 
 
 def _iou(a, b) -> float:
@@ -79,6 +82,10 @@ class OcrGeometryRegressions(unittest.TestCase):
             CACHE_BENCHMARK_DEFAULT_OUTPUT,
             ROOT / "reports" / "ocr_cache_baseline.json",
         )
+
+    def test_benchmark_memory_summary_handles_unavailable_rss(self):
+        self.assertIsNone(_mean_optional([None, None]))
+        self.assertEqual(_mean_optional([None, 100.0, 200.0]), 150.0)
 
     def test_tilt_merge_rejects_pairs_of_fully_supported_upright_columns(self):
         def cluster(center, top, bottom, count, width=10):
