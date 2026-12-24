@@ -2319,7 +2319,7 @@ def _component_tilt_metrics(components: Sequence[_InkComponent]) -> tuple[float,
     slope = covariance / variance_y
     correlation = covariance / math.sqrt(variance_x * variance_y)
     drift = abs(slope) * (max(ys) - min(ys))
-    return drift, abs(correlation), abs(slope)
+    return drift, abs(correlation), slope
 
 
 def _merge_coherent_tilt_chains(
@@ -2354,7 +2354,7 @@ def _merge_coherent_tilt_chains(
             len(run) >= 4
             and len(components) >= 8
             and max(y_centers) - min(y_centers) >= typical_width * 4
-            and 0.08 <= slope <= 0.55
+            and 0.08 <= abs(slope) <= 0.55
             and drift >= typical_width * 2.0
             and correlation >= 0.90
             and monotonic >= 0.80
@@ -2429,7 +2429,7 @@ def _merge_tilted_component_clusters(
             and min(left_correlation, right_correlation) >= 0.25
             and combined_drift >= typical_width * 0.85
             and combined_correlation >= 0.70
-            and pair_slope <= max(0.25, 2.0 * max(left_slope, right_slope))
+            and pair_slope <= max(0.25, 2.0 * max(abs(left_slope), abs(right_slope)))
         )
         union_width = max(
             max(c.right for c in left["components"]),

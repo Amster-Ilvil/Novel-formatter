@@ -199,6 +199,25 @@ class OcrGeometryRegressions(unittest.TestCase):
         finally:
             page.close()
 
+    def test_left_tilted_columns_rejoin_in_descending_y_order(self):
+        page, metadata = make_page(4, tilt_by_column=(-12.0, -12.0, -12.0, -12.0))
+        try:
+            columns = detect_vertical_columns(
+                page,
+                assume_single_column=_should_assume_single_column_source(page),
+            )
+            predicted = [
+                [column.left, column.top, column.right, column.bottom]
+                for column in columns
+            ]
+            self.assertEqual(len(predicted), 4)
+            self.assertTrue(all(
+                _iou(actual, expected) >= 0.40
+                for actual, expected in zip(predicted, metadata["expected_columns"])
+            ))
+        finally:
+            page.close()
+
     def test_native_helper_bbox_uses_upper_left_origin_with_and_without_preprocess(self):
         for actual, expected in zip(
             _map_bbox_from_vertical_preprocess((0.2, 0.2, 0.3, 0.1), None),
