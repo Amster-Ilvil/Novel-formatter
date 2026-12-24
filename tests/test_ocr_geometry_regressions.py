@@ -103,6 +103,13 @@ class OcrGeometryRegressions(unittest.TestCase):
         self.assertEqual(
             len(_merge_tilted_component_clusters(upright_pairs, typical_width=10)), 4,
         )
+        staggered_upright_pairs = [
+            cluster(100, 10, 40, 5), cluster(112, 60, 90, 5),
+            cluster(300, 10, 40, 5), cluster(312, 60, 90, 5),
+        ]
+        self.assertEqual(
+            len(_merge_tilted_component_clusters(staggered_upright_pairs, typical_width=10)), 4,
+        )
 
         tilted_tails = [
             cluster(100, 447, 1141, 17, width=24),
@@ -133,6 +140,25 @@ class OcrGeometryRegressions(unittest.TestCase):
                     self.assertTrue(all(_iou(p, e) >= 0.50 for p, e in zip(predicted, expected)))
                 finally:
                     page.close()
+
+    def test_mixed_column_tilt_keeps_each_physical_column_whole(self):
+        page, metadata = make_page(4, tilt_by_column=(1.0, 1.5, 2.2, 2.9))
+        try:
+            columns = detect_vertical_columns(
+                page,
+                assume_single_column=_should_assume_single_column_source(page),
+            )
+            predicted = [
+                [column.left, column.top, column.right, column.bottom]
+                for column in columns
+            ]
+            self.assertEqual(len(predicted), 4)
+            self.assertTrue(all(
+                _iou(actual, expected) >= 0.50
+                for actual, expected in zip(predicted, metadata["expected_columns"])
+            ))
+        finally:
+            page.close()
 
     def test_native_helper_bbox_uses_upper_left_origin_with_and_without_preprocess(self):
         for actual, expected in zip(

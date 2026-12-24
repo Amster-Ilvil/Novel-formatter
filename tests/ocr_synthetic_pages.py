@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import random
 from pathlib import Path
+from typing import Sequence
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -57,7 +58,10 @@ def _scenario(page_index: int) -> tuple[str, int]:
     return SCENARIOS[page_index % len(SCENARIOS)], page_index // len(SCENARIOS)
 
 
-def make_page(page_index: int, *, seed: int = 20261224) -> tuple[Image.Image, dict]:
+def make_page(
+    page_index: int, *, seed: int = 20261224,
+    tilt_by_column: Sequence[float] | None = None,
+) -> tuple[Image.Image, dict]:
     """Return one generated page and exact text-column boxes in right-to-left order."""
     scenario, variation = _scenario(page_index)
     if scenario == "resolution":
@@ -123,7 +127,12 @@ def make_page(page_index: int, *, seed: int = 20261224) -> tuple[Image.Image, di
 
         for order, glyph_id in enumerate(glyph_ids):
             glyph = rendered[glyph_id]
-            tilt = ((order - (len(glyph_ids) - 1) / 2) * 2.2 * scale) if scenario == "tilted" else 0
+            tilt_step = (
+                float(tilt_by_column[col])
+                if tilt_by_column is not None
+                else (2.2 if scenario == "tilted" else 0.0)
+            )
+            tilt = (order - (len(glyph_ids) - 1) / 2) * tilt_step * scale
             x = round(center_x - glyph.width / 2 + tilt)
             y = round(y_centers[order] - glyph.height / 2)
             page.paste(glyph.convert("RGB"), (x, y))

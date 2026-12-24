@@ -2304,14 +2304,31 @@ def _refresh_component_cluster_stats(cluster: dict) -> None:
     cluster["median_area"] = _percentile([item.area for item in items], 0.50)
 
 
+def _component_tilt_metrics(components: Sequence[_InkComponent]) -> tuple[float, float]:
+    if len(components) < 4:
+        return 0.0, 0.0
+    xs = [float(item.center_x) for item in components]
+    ys = [float(item.center_y) for item in components]
+    mean_x = sum(xs) / len(xs)
+    mean_y = sum(ys) / len(ys)
+    variance_x = sum((value - mean_x) ** 2 for value in xs)
+    variance_y = sum((value - mean_y) ** 2 for value in ys)
+    if variance_x <= 0 or variance_y <= 0:
+        return 0.0, 0.0
+    covariance = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys))
+    correlation = covariance / math.sqrt(variance_x * variance_y)
+    drift = abs(covariance / variance_y) * (max(ys) - min(ys))
+    return drift, abs(correlation)
+
+
 def _merge_tilted_component_clusters(
     clusters: Sequence[dict], typical_width: float,
 ) -> list[dict]:
     """Merge repeated, vertically-overlapping x-fragments before Ruby analysis.
 
-    A coherent skew can leave a short tail fragment beside each physical column.
-    Rejoin only repeated small-gap pairs with strong span-and-count evidence of
-    such a fragment; similarly supported neighboring body columns stay separate.
+    A coherent skew can leave short tails or vertically split fragments beside a
+    physical column. Rejoin repeated small-gap pairs only with fragment-like
+    support or a consistent x/y tilt; neighboring body columns stay separate.
     """
     ordered = sorted(clusters, key=lambda item: float(item["center"]))
     if len(ordered) < 4:
@@ -2340,6 +2357,18 @@ def _merge_tilted_component_clusters(
             min(left_span, right_span) / max(left_span, right_span) <= 0.35
             and min(left_count, right_count) / max(left_count, right_count) <= 0.35
         )
+        combined_drift, combined_correlation = _component_tilt_metrics(
+            left["components"] + right["components"]
+        )
+        left_drift, left_correlation = _component_tilt_metrics(left["components"])
+        right_drift, right_correlation = _component_tilt_metrics(right["components"])
+        split_tilt_like = (
+            0.10 <= overlap_ratio < 0.75
+            and min(left_drift, right_drift) >= typical_width * 0.15
+            and min(left_correlation, right_correlation) >= 0.25
+            and combined_drift >= typical_width * 0.85
+            and combined_correlation >= 0.70
+        )
         union_width = max(
             max(c.right for c in left["components"]),
             max(c.right for c in right["components"]),
@@ -2349,9 +2378,8 @@ def _merge_tilted_component_clusters(
         )
         if (
             gap <= close_limit
-            and overlap_ratio >= 0.75
             and min(left_span, right_span) >= typical_width * 1.3
-            and fragment_like
+            and ((overlap_ratio >= 0.75 and fragment_like) or split_tilt_like)
             and union_width <= typical_cluster_width * 2.7
         ):
             candidate_edges.append(index)
