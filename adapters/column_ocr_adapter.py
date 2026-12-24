@@ -1629,7 +1629,13 @@ def _remove_running_margin_artifacts(
         spans = [span for span in column.content_spans if span[1] > span[0]]
         if not spans:
             return int(column.top), int(column.bottom)
-        min_main_span = max(page_height * 0.035, max(1, column.width) * 2.0)
+        # A skewed column's crop width includes its horizontal drift, not only
+        # glyph width. Cap the span threshold so the wider tilted envelope does
+        # not make a real opening body segment look like a short running header.
+        min_main_span = max(
+            page_height * 0.035,
+            min(max(1, column.width), page_width * 0.055) * 2.0,
+        )
         substantial = [span for span in spans if (span[1] - span[0]) >= min_main_span]
         if substantial:
             # The earliest substantial span is normally the first real paragraph

@@ -21,8 +21,9 @@ from adapters import pdf_input
 from adapters.ocr_engine_common import _run_bounded_crop_jobs
 from adapters.paddle_ocr_worker import _iter_batch_outputs
 from adapters.column_ocr_adapter import (
-    _InkComponent, _merge_tilted_component_clusters,
-    _should_assume_single_column_source, detect_vertical_columns,
+    DetectedColumn, _InkComponent, _merge_tilted_component_clusters,
+    _remove_running_margin_artifacts, _should_assume_single_column_source,
+    detect_vertical_columns,
 )
 from adapters.vision_backends.base import OCRBlock, OCRResult
 from adapters.apple_vision_adapter import _ocr_result_blocks
@@ -217,6 +218,30 @@ class OcrGeometryRegressions(unittest.TestCase):
             ))
         finally:
             page.close()
+
+    def test_tilted_body_opening_spans_survive_running_margin_cleanup(self):
+        spans = ((447, 590), (623, 644), (681, 1141))
+        columns = [
+            DetectedColumn(
+                left=100 + index * 250,
+                top=428,
+                right=264 + index * 250,
+                bottom=1160,
+                hard_left=100 + index * 250,
+                hard_right=264 + index * 250,
+                ink_score=500.0,
+                content_spans=spans,
+                estimated_chars=20,
+            )
+            for index in range(4)
+        ]
+        cleaned = _remove_running_margin_artifacts(
+            columns, page_width=1200, page_height=1280
+        )
+        self.assertEqual(len(cleaned), 4)
+        for column in cleaned:
+            self.assertEqual(column.top, 428)
+            self.assertIn((447, 590), column.content_spans)
 
     def test_native_helper_bbox_uses_upper_left_origin_with_and_without_preprocess(self):
         for actual, expected in zip(
