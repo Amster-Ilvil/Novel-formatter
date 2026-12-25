@@ -124,7 +124,8 @@ class PersistentRecognitionSession:
         from adapters.paddle_ocr_adapter import _paddle_worker_env
         sources = paddle_model_source_attempts(str(self.options.get("model_source") or "auto"))
         source = sources[min(self._paddle_source_index, len(sources) - 1)]
-        return _paddle_worker_env(source)
+        from adapters.subprocess_watchdog import utf8_worker_env
+        return utf8_worker_env(_paddle_worker_env(source))
 
     def _ensure_started(self) -> None:
         self._cancel_idle_unload()
@@ -134,15 +135,16 @@ class PersistentRecognitionSession:
             raise RuntimeError(f"OCR {self.engine} 不支持持久字框会话")
         self.close()
         self._stderr_file = tempfile.TemporaryFile(mode="w+t", encoding="utf-8")
-        from adapters.subprocess_watchdog import LinePump, isolated_process_kwargs
+        from adapters.subprocess_watchdog import (
+            LinePump, isolated_process_kwargs, utf8_text_pipe_kwargs, utf8_worker_env,
+        )
         self._proc = subprocess.Popen(
             self._command(),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=self._stderr_file,
-            text=True,
-            bufsize=1,
-            env=self._process_environment(),
+            env=utf8_worker_env(self._process_environment()),
+            **utf8_text_pipe_kwargs(),
             **isolated_process_kwargs(),
         )
         self._stdout_pump = LinePump(self._proc.stdout, name=f"{self.engine}-persistent-stdout")

@@ -151,15 +151,15 @@ def iter_worker_jsonl(cmd: list[str], cancel_check=None, engine_label: str = "OC
     """Run a JSONL worker with drained stderr, cancellation and an idle timeout."""
     from adapters.subprocess_watchdog import (
         LinePump, ProcessCancelled, env_seconds, isolated_process_kwargs,
-        terminate_process, workload_timeout,
+        terminate_process, utf8_text_pipe_kwargs, utf8_worker_env, workload_timeout,
     )
 
     proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
-        bufsize=1,
+        env=utf8_worker_env(),
+        **utf8_text_pipe_kwargs(),
         **isolated_process_kwargs(),
     )
     stdout_pump = LinePump(proc.stdout, name=f"{engine_label}-stdout")
@@ -228,7 +228,7 @@ def iter_server_worker_jsonl(
     """Run a persistent JSONL OCR worker with bounded requests and a watchdog."""
     from adapters.subprocess_watchdog import (
         LinePump, ProcessCancelled, env_seconds, isolated_process_kwargs,
-        terminate_process, workload_timeout,
+        terminate_process, utf8_text_pipe_kwargs, utf8_worker_env, workload_timeout,
     )
 
     paths = [str(path) for path in image_paths]
@@ -237,10 +237,8 @@ def iter_server_worker_jsonl(
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        bufsize=1,
+        env=utf8_worker_env(),
+        **utf8_text_pipe_kwargs(),
         **isolated_process_kwargs(),
     )
     stdout_pump = LinePump(proc.stdout, name=f"{engine_label}-stdout")

@@ -129,6 +129,8 @@ def _worker_env() -> dict[str, str]:
     env.setdefault("NOVEL_FORMATTER_MANGA_48PX_THREADS", str(recommended_cpu_threads()))
     env.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
     env.setdefault("TOKENIZERS_PARALLELISM", "false")
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     return env
 
 
@@ -238,15 +240,14 @@ class Manga48pxSession(JsonWorkerSessionBase):
             cancel_check=self.cancel_check,
         )
         self._emit_load("model", 0, 1, "权重下载与校验完成 · 正在创建识字模型")
-        from adapters.subprocess_watchdog import isolated_process_kwargs
+        from adapters.subprocess_watchdog import isolated_process_kwargs, utf8_text_pipe_kwargs
         self.proc = subprocess.Popen(
             [str(python), str(WORKER_SCRIPT), "--stream", "--cache-dir", str(MODEL_CACHE)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
             env=_worker_env(),
+            **utf8_text_pipe_kwargs(),
             **isolated_process_kwargs(),
         )
         assert self.proc.stderr is not None
