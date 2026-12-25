@@ -163,6 +163,8 @@ def _worker_env(backend: str = "onnx_int8") -> dict[str, str]:
     env.setdefault("OMP_NUM_THREADS", str(recommended_cpu_threads()))
     env.setdefault("OPENBLAS_NUM_THREADS", str(recommended_cpu_threads()))
     env.setdefault("MKL_NUM_THREADS", str(recommended_cpu_threads()))
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     return env
 
 
@@ -230,7 +232,7 @@ class HayaiOcrSession:
             "--max-new-tokens", str(max_new_tokens),
             "--max-num-patches", str(HAYAI_ONNX_MAX_NUM_PATCHES),
         ]
-        from adapters.subprocess_watchdog import LinePump, isolated_process_kwargs
+        from adapters.subprocess_watchdog import LinePump, isolated_process_kwargs, utf8_text_pipe_kwargs
         worker_env = _worker_env(self.backend)
         worker_env["NOVEL_FORMATTER_HAYAI_STATUS"] = "1"
         try:
@@ -249,9 +251,8 @@ class HayaiOcrSession:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
             env=worker_env,
+            **utf8_text_pipe_kwargs(),
             **isolated_process_kwargs(),
         )
         self._stdout_pump = LinePump(self.proc.stdout, name="hayai-ocr-stdout")

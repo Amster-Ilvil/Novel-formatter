@@ -60,6 +60,8 @@ def _ndlocr_worker_env(engine_options: dict | None = None, *, source_dir: Path |
         env.setdefault("NUMEXPR_NUM_THREADS", threads)
         env.setdefault("OMP_WAIT_POLICY", "PASSIVE")
         env.setdefault("PYTHONUNBUFFERED", "1")
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     enable_tcy = options.get("enable_tcy")
     if enable_tcy is not None:
         env["NOVEL_FORMATTER_NDLOCR_TCY"] = "1" if bool(enable_tcy) else "0"

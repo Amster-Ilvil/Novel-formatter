@@ -71,6 +71,29 @@ def isolated_process_kwargs() -> dict:
     return {}
 
 
+def utf8_worker_env(base: dict | None = None) -> dict[str, str]:
+    """Force OCR child processes to emit UTF-8 JSONL on every platform.
+
+    Windows pipes otherwise inherit the ANSI code page.  English installs use
+    cp1252, which cannot carry Japanese OCR text and makes the parent reader
+    fail before a page result is returned.
+    """
+    env = dict(os.environ if base is None else base)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
+def utf8_text_pipe_kwargs() -> dict:
+    """Decode OCR worker pipes as UTF-8 instead of the Windows ANSI code page."""
+    return {
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "bufsize": 1,
+    }
+
+
 def _poll(proc) -> int | None:
     try:
         return proc.poll()

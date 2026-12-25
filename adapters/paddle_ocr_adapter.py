@@ -104,6 +104,8 @@ def _paddle_worker_env(source: str | None) -> dict[str, str]:
         env.setdefault("OPENBLAS_NUM_THREADS", threads)
         env.setdefault("MKL_NUM_THREADS", threads)
         env.setdefault("PYTHONUNBUFFERED", "1")
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     return env
 
 
@@ -170,6 +172,7 @@ def _run_worker(
     """Run PaddleOCR in a child process without pipe deadlocks or infinite waits."""
     from adapters.subprocess_watchdog import (
         LinePump, ProcessCancelled, env_seconds, isolated_process_kwargs,
+        utf8_text_pipe_kwargs,
         terminate_process,
     )
 
@@ -192,9 +195,8 @@ def _run_worker(
             ),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
             env=_paddle_worker_env(source),
+            **utf8_text_pipe_kwargs(),
             **isolated_process_kwargs(),
         )
         stdout_pump = LinePump(proc.stdout, name="paddle-ocr-stdout")
@@ -292,6 +294,7 @@ def prepare_runtime(
     """Install dependencies and initialise/download the selected Paddle model."""
     from adapters.subprocess_watchdog import (
         LinePump, env_seconds, isolated_process_kwargs, terminate_process,
+        utf8_text_pipe_kwargs,
     )
 
     if pipeline not in {"ocr", "structure", "vl"}:
@@ -315,9 +318,8 @@ def prepare_runtime(
             ),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
             env=_paddle_worker_env(source),
+            **utf8_text_pipe_kwargs(),
             **isolated_process_kwargs(),
         )
         output_pump = LinePump(proc.stdout, name="paddle-prepare-output")
