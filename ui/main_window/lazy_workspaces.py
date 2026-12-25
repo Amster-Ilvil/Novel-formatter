@@ -7,6 +7,7 @@ cannot become a second document model or task scheduler.
 """
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from typing import Callable, Generic, TypeVar
 
@@ -53,6 +54,7 @@ class LazyWorkspaceRegistry:
         if entry.constructing:
             raise RuntimeError(f"recursive lazy workspace construction: {name}")
         entry.constructing = True
+        frozen: list[QWidget] = []
         try:
             # The application-wide clickable guard intentionally avoids widget
             # construction on macOS/PySide: reacting to Polish while private
@@ -63,6 +65,14 @@ class LazyWorkspaceRegistry:
             previous_guard_state = app.property("nfSuspendClickableGuard") if app is not None else None
             if app is not None:
                 app.setProperty("nfSuspendClickableGuard", True)
+            # Inserting a newly built page into a visible Windows stack
+            # repaints the whole window on every layout pass. Freezing updates
+            # until the installer finishes keeps that first visit shorter.
+            if sys.platform == "win32" and app is not None:
+                for top in app.topLevelWidgets():
+                    if top.isVisible() and top.updatesEnabled():
+                        top.setUpdatesEnabled(False)
+                        frozen.append(top)
             try:
                 widget = entry.factory()
                 if not isinstance(widget, QWidget):
@@ -83,6 +93,12 @@ class LazyWorkspaceRegistry:
             entry.instance = widget
             return widget
         finally:
+            for top in frozen:
+                try:
+                    top.setUpdatesEnabled(True)
+                    top.update()
+                except RuntimeError:
+                    pass
             entry.constructing = False
 
     def loaded(self, key: str) -> QWidget | None:

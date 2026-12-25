@@ -5773,6 +5773,21 @@ class MainWindow(MainWindowControllerMixin, QMainWindow):
         elif index == SECTION_EPUB:
             self._lazy_workspaces.get("epub")
 
+    def _prebuild_deferred_workspaces(self) -> None:
+        """Build hidden Windows workspaces before the window is shown.
+
+        First construction of 格式处理, 文字校对 and EPUB生成 still costs a few
+        hundred milliseconds. Doing that after the window appears freezes the
+        first switch, and doing it in slices after show freezes the window that
+        just opened. Building them before show keeps both open and later
+        switches on the already-created pages.
+        """
+        if sys.platform != "win32":
+            return
+        for key in ("pdf_text", "formatter", "ocr_compare", "epub"):
+            if not self._lazy_workspaces.is_loaded(key):
+                self._lazy_workspaces.get(key)
+
     def _open_native_glyph(self):
         from ui.native_glyph_dialog import NativeGlyphDialog
         try:
@@ -6139,9 +6154,10 @@ def main():
     try:
         window = MainWindow()
         if sys.platform == "win32":
-            # Build the OCR widgets before applying the application stylesheet.
-            # Creating them after the first OCR click repeatedly repolishes
-            # children as the Windows Qt layouts reparent them.
+            # Build the OCR widgets before the theme stylesheet is published.
+            # The other heavy pages are built after that sheet is scoped to the
+            # window and before the first show, so a later section switch only
+            # changes the stack.
             window._ensure_ocr_subworkspace(0)
     except Exception:
         import traceback
@@ -6173,6 +6189,12 @@ def main():
     install_dialog_polish(app)
     install_generic_dialog_polish(app)
     install_no_white_clickable_guard(app)
+    if sys.platform == "win32":
+        # The theme sheet is scoped to the window, so building the remaining
+        # pages no longer repolishes the whole application. Finish that work
+        # before the first paint: doing it after show freezes the window that
+        # just opened, and doing it on the click freezes the section switch.
+        window._prebuild_deferred_workspaces()
 
     if fatal_log is not None:
         app._novel_formatter_fatal_log = fatal_log
