@@ -119,6 +119,15 @@ def _foreground_dark_hex(token: str) -> str:
         if max(r, g, b) - min(r, g, b) < 18 and luminance > 0.9:
             return "#F2F4F7" + alpha
         return f"#{r:02X}{g:02X}{b:02X}" + alpha
+    if luminance <= 0.34:
+        # Dark ink such as #172033 is slightly saturated, so the generic
+        # converter only brightens it a little and the text stays unreadable
+        # on a dark preview. Map known ink colours, otherwise use light text.
+        mapped = _DARK_MAP.get(token.upper())
+        mapped_rgb = _parse_hex(mapped) if mapped else None
+        if mapped_rgb is not None and _rgb_luminance(*mapped_rgb[0]) >= 0.55:
+            return mapped + alpha
+        return "#E6EDF6" + alpha
     return _fallback_dark_hex(token)
 
 

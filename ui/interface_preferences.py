@@ -7,6 +7,7 @@ documents, model caches, worker state, project files or export data.
 from __future__ import annotations
 
 import re
+import sys
 from typing import Iterable
 
 from PySide6.QtCore import QObject, QEvent, QTimer
@@ -15,7 +16,7 @@ from PySide6.QtWidgets import (
     QApplication, QWidget, QLabel, QAbstractButton, QPushButton, QToolButton, QCheckBox,
     QRadioButton, QLineEdit, QComboBox, QTabWidget, QListWidget, QTableWidget,
     QMenu, QGroupBox, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox,
-    QProgressBar, QTreeWidget,
+    QProgressBar, QTreeWidget, QDialog, QMainWindow, QMessageBox,
 )
 
 from ui.localization import LANG_ZH, normalize_language, translate_text
@@ -80,6 +81,14 @@ class InterfacePreferenceManager(QObject):
         self._theme_update_timer.setSingleShot(True)
         self._theme_update_timer.timeout.connect(self._flush_theme_updates)
         self._default_palette = QPalette(app.palette())
+        self._published_stylesheet = ""
+        # QApplication.setStyleSheet wraps the Windows Vista style and
+        # repolishes every widget. On this app that costs about a second at
+        # startup, and each later workspace is built under that wrapper, so
+        # the first visit to 格式处理 / 文字校对 / EPUB生成 freezes the window.
+        # Scoping the same sheet to top-level windows keeps the look and
+        # avoids the application-wide repolish.
+        self._window_scoped_stylesheet = sys.platform == "win32"
         app.installEventFilter(self)
         # Keep the Python manager as a normal attribute; Qt dynamic properties
         # are reserved for simple QVariant-compatible values (theme/language).
@@ -107,12 +116,16 @@ class InterfacePreferenceManager(QObject):
         try:
             if self.theme == THEME_DARK:
                 self.app.setPalette(dark_palette())
-                self.app.setStyleSheet(darken_stylesheet(self.base_stylesheet))
+                self._publish_stylesheet(darken_stylesheet(self.base_stylesheet))
             else:
                 self.app.setPalette(QPalette(self._default_palette))
-                self.app.setStyleSheet(self.base_stylesheet)
+                self._publish_stylesheet(self.base_stylesheet)
             for widget in self.app.allWidgets():
-                if widget.isVisible() and widget.styleSheet():
+                if (
+                    widget.isVisible()
+                    and widget.styleSheet()
+                    and not widget.property("nfWindowThemeSheet")
+                ):
                     self._apply_widget_theme(widget)
         finally:
             self._bulk_theme = False
@@ -142,7 +155,9 @@ class InterfacePreferenceManager(QObject):
                 if obj.metaObject().className() == "QScrollBar":
                     return False
                 if et in self._LIFECYCLE_EVENTS:
-                    if obj.styleSheet():
+                    if obj.isWindow():
+                        self._ensure_window_stylesheet(obj)
+                    if obj.styleSheet() and not obj.property("nfWindowThemeSheet"):
                         self._apply_widget_theme(obj, accept_new_source=True)
                     if self.language != LANG_ZH:
                         self._translate_widget(obj, force=False)
@@ -165,7 +180,12 @@ class InterfacePreferenceManager(QObject):
                     # the deferred pass also converts the just-written light QSS.
                     current = obj.styleSheet() or ""
                     applied = getattr(obj, "_nf_theme_applied_style", None)
-                    if obj.isVisible() and current != applied and (current or getattr(obj, "_nf_theme_source_style", "")):
+                    if (
+                        obj.isVisible()
+                        and not obj.property("nfWindowThemeSheet")
+                        and current != applied
+                        and (current or getattr(obj, "_nf_theme_source_style", ""))
+                    ):
                         self._pending_theme_updates[id(obj)] = obj
                         if not self._theme_update_timer.isActive():
                             self._theme_update_timer.start(0)
@@ -182,7 +202,43 @@ class InterfacePreferenceManager(QObject):
             except RuntimeError:
                 pass  # The widget may have been deleted since StyleChange.
 
+    def _publish_stylesheet(self, stylesheet: str) -> None:
+        self._published_stylesheet = str(stylesheet or "")
+        if not self._window_scoped_stylesheet:
+            self.app.setStyleSheet(self._published_stylesheet)
+            return
+        # A previous session path may have left an application sheet in place.
+        # Clearing it is required before window sheets can own the theme.
+        if self.app.styleSheet():
+            self.app.setStyleSheet("")
+        for widget in self.app.topLevelWidgets():
+            self._ensure_window_stylesheet(widget)
+
+    def _ensure_window_stylesheet(self, widget: QWidget) -> None:
+        if not self._window_scoped_stylesheet or not self._published_stylesheet:
+            return
+        if not widget.isWindow() or isinstance(widget, QMessageBox):
+            return
+        if not isinstance(widget, (QDialog, QMainWindow)):
+            return
+        current = widget.styleSheet() or ""
+        previous = str(getattr(widget, "_nf_window_theme_sheet", "") or "")
+        owned = bool(widget.property("nfWindowThemeSheet"))
+        if current == self._published_stylesheet:
+            widget.setProperty("nfWindowThemeSheet", True)
+            setattr(widget, "_nf_window_theme_sheet", self._published_stylesheet)
+            return
+        # Message boxes and other windows that installed their own sheet keep it.
+        if current and not owned and current != previous:
+            return
+        widget.setProperty("nfWindowThemeSheet", True)
+        setattr(widget, "_nf_window_theme_sheet", self._published_stylesheet)
+        if current != self._published_stylesheet:
+            widget.setStyleSheet(self._published_stylesheet)
+
     def _apply_widget_theme(self, widget: QWidget, *, accept_new_source: bool = False) -> None:
+        if widget.property("nfWindowThemeSheet"):
+            return
         wid = id(widget)
         if wid in self._theme_guard:
             return
